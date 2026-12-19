@@ -1,0 +1,48 @@
+name: Shrimpl 2.0 Sovereign C11 CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-and-test:
+    strategy:
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies (Ubuntu)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y clang libsqlite3-dev libssl-dev pkg-config
+
+      - name: Build shrimpl & shrimpl-lsp
+        run: make clean all
+
+      - name: Run C unit & integration test suite
+        run: make test
+
+      - name: Run ASan + UBSan suite
+        run: make test-san
+
+      - name: Build ASan LSP & run LSP + MCP protocol suites
+        run: |
+          make bin/shrimpl-lsp-san
+          python3 tests/test_lsp.py
+          python3 tests/test_mcp.py
+
+      - name: Check, format-verify, and test all examples & conformance suites
+        run: |
+          for f in examples/*.shr tests/conformance/*.shr; do
+            ./bin/shrimpl check "$f"
+            ./bin/shrimpl fmt --check "$f"
+          done
+          ./bin/shrimpl test examples/*.shr tests/conformance/*.shr
+
+      - name: Verify libc-only LSP linkage (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          make lsp-macos-universal
+          otool -L bin/shrimpl-lsp bin/shrimpl-lsp-darwin-arm64 bin/shrimpl-lsp-darwin-x64

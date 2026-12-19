@@ -1,0 +1,40 @@
+#ifndef SHRIMPL_HTTP_SERVER_H
+#define SHRIMPL_HTTP_SERVER_H
+
+#include "shrimpl/common.h"
+#include "shrimpl/config.h"
+#include "shrimpl/db.h"
+#include "shrimpl/module.h"
+
+typedef struct ShHttpServer ShHttpServer;
+
+/* Start a Shrimpl 2.0 HTTP/WebSocket/MCP server from a parsed ShModuleGraph. */
+ShHttpServer *sh_http_server_start(const ShModuleGraph *graph,
+                                   const ShConfig *cfg,
+                                   ShDb *db,
+                                   const char *host,
+                                   uint16_t port,
+                                   const char *entry_source,
+                                   char **out_err);
+
+/* Start a Shrimpl 2.0 HTTP/WebSocket/MCP server directly from compiled .shrb bytecode. */
+ShHttpServer *sh_http_server_start_bytecode(const uint8_t *shrb_buf,
+                                            size_t shrb_len,
+                                            const ShConfig *cfg,
+                                            ShDb *db,
+                                            const char *host,
+                                            uint16_t port,
+                                            char **out_err);
+
+uint16_t sh_http_server_port(const ShHttpServer *srv);
+
+/* Block until SIGINT/SIGTERM or sh_http_server_stop() is called. */
+void sh_http_server_wait(ShHttpServer *srv);
+
+/* Signal server to shut down cleanly and join worker threads. */
+void sh_http_server_stop(ShHttpServer *srv);
+
+/* Built-in API Studio HTML (from studio_html.c). */
+const char *sh_studio_html(void);
+
+#endif /* SHRIMPL_HTTP_SERVER_H */

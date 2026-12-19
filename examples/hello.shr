@@ -1,0 +1,20 @@
+# Shrimpl 2.0 — Hello World & Friendly Intro
+
+func greet(name: string, excited: bool = true) -> string:
+  "Create a warm greeting for humans and AI agents alike."
+  if excited:
+    return "Hello, {name}! Welcome to Shrimpl 2.0!"
+  return "Hello, {name}."
+
+let message = greet("World")
+print(message)
+
+let scores = [10, 20, 30, 40]
+let total = 0
+for idx, score in scores:
+  total += score + idx
+print("Score sum with indices: {total}")
+
+test "greeting works with default and custom flags":
+  assert_eq(greet("Ada"), "Hello, Ada! Welcome to Shrimpl 2.0!")
+  assert_eq(greet("Ada", false), "Hello, Ada.")

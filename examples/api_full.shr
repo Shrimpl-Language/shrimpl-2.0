@@ -1,0 +1,45 @@
+# Shrimpl 2.0 — Production REST API with SQLite ORM, JWT Auth & Rate Limiting
+
+model Task:
+  id: int pk auto
+  title: string
+  done: int
+  notes?: string
+
+server 3000
+
+endpoint GET "/tasks":
+  db.all(Task)
+
+endpoint GET "/tasks/:id":
+  let item = db.find(Task, int(id))
+  if item == none:
+    return response(404, { error: "Task not found" })
+  item
+
+@rate_limit(30, 60)
+endpoint POST "/tasks" body Task:
+  let created = db.insert(Task, { title: body.title, done: body.done, notes: body.notes ?? "" })
+  response(201, created, { "X-Created-By": "Shrimpl-2.0" })
+
+endpoint PUT "/tasks/:id" body Task:
+  let changed = db.update(Task, int(id), { title: body.title, done: body.done })
+  { updated: changed, id: int(id) }
+
+endpoint PATCH "/tasks/:id":
+  let changed = db.update(Task, int(id), body)
+  { patched: changed, id: int(id) }
+
+@auth(role="admin")
+endpoint DELETE "/tasks/:id":
+  let deleted = db.delete(Task, int(id))
+  { deleted: deleted, id: int(id) }
+
+test "Task model CRUD in SQLite":
+  let inserted = db.insert(Task, { title: "Ship Shrimpl 2.0", done: 0, notes: "sovereign C11" })
+  let fetched = db.find(Task, inserted.id)
+  assert_eq(fetched.title, "Ship Shrimpl 2.0")
+  assert_eq(db.update(Task, inserted.id, { done: 1 }), 1)
+  assert_eq(db.find(Task, inserted.id).done, 1)
+  assert_eq(db.delete(Task, inserted.id), 1)
+  assert_eq(db.count(Task), 0)

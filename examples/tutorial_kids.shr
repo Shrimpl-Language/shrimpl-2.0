@@ -1,0 +1,34 @@
+# Shrimpl 2.0 — Coding Adventure for Beginners of All Ages!
+
+enum PetMood:
+  Happy
+  Sleepy
+  Hungry
+
+func describe_pet(name: string, mood) -> string:
+  match mood:
+    case PetMood.Happy:
+      return "{name} is doing happy shrimp flips!"
+    case PetMood.Sleepy:
+      return "{name} is taking a cozy nap."
+    case PetMood.Hungry:
+      return "{name} wants a snack!"
+    case _:
+      return "{name} is exploring the ocean."
+
+func count_stars(rows: int) -> int:
+  let stars = 0
+  let row = 1
+  repeat rows times:
+    stars += row
+    row += 1
+  stars
+
+let hero = "Pip"
+print(describe_pet(hero, PetMood.Happy))
+print("Stars in a 5-row triangle: {count_stars(5)}")
+
+test "pet moods and star triangle":
+  assert_eq(describe_pet("Pip", PetMood.Hungry), "Pip wants a snack!")
+  assert_eq(count_stars(5), 15)
+  assert_eq(count_stars(1), 1)

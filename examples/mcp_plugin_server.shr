@@ -1,0 +1,37 @@
+# Shrimpl 2.0 — First-Class MCP Server & Capability-Scoped Plugin System
+# Run over stdio:  ./bin/shrimpl mcp examples/mcp_plugin_server.shr
+# Or over HTTP:    ./bin/shrimpl run examples/mcp_plugin_server.shr (POST /__shrimpl/mcp)
+
+tool sha256_hash(text: string) -> map:
+  "Hash UTF-8 text with sovereign pure-C11 SHA-256"
+  { input: text, sha256: crypto.sha256(text), length: len(text) }
+
+tool word_stats(sentence: string) -> map:
+  "Count words and characters in a sentence"
+  let words = split(trim(sentence), " ")
+  { words: len(words), chars: len(sentence), upper: upper(sentence) }
+
+resource "shrimpl://runtime/info":
+  "Shrimpl 2.0 runtime capabilities"
+  { language: "Shrimpl", version: sys.version(), platform: sys.platform() }
+
+prompt code_review(language: string, snippet: string):
+  "Generate a structured code review prompt"
+  "Review this {language} snippet for correctness, security, and clarity:\n{snippet}"
+
+plugin "assistant_tools" version "2.0.0":
+  capability compute, crypto
+  on "audit" (entry):
+    "audited:" + crypto.sha256(entry)
+  tool merkle_digest(items: list) -> string:
+    "Compute deterministic SHA-256 Merkle root over a list of strings"
+    crypto.merkle_root(items)
+
+test "MCP tools, resources, prompts, and plugins work locally":
+  let h = mcp.call("sha256_hash", { text: "abc" })
+  assert_eq(h.sha256, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+  let root = plugins.call("assistant_tools", "merkle_digest", ["tx1", "tx2", "tx3"])
+  assert_eq(len(root), 64)
+  let hooks = plugins.emit("audit", "deploy-v2")
+  assert_eq(len(hooks), 1)
+  assert(starts_with(hooks[0], "audited:"))

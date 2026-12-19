@@ -1,0 +1,36 @@
+# Conformance Suite — MCP Tools, Resources, Prompts & Plugins
+
+tool reverse_words(text: string) -> string:
+  "Reverse the order of space-separated words"
+  join(list.reverse(split(trim(text), " ")), " ")
+
+resource "shrimpl://conformance/version":
+  "Conformance suite version"
+  { suite: "shrimpl-2.0", ok: true }
+
+prompt explain(concept: string):
+  "Explain a concept clearly"
+  "Explain {concept} simply."
+
+plugin "audit_plugin" version "2.0.0":
+  capability compute
+  on "deploy" (tag):
+    "deployed:" + tag
+  tool tag_hash(tag: string) -> string:
+    crypto.sha256(tag)
+
+test "MCP JSON-RPC local dispatch covers tools, resources, and prompts":
+  let r1 = mcp.dispatch({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "reverse_words", arguments: { text: "one two three" } } })
+  assert_eq(r1.result.structuredContent, "three two one")
+  let r2 = mcp.dispatch({ jsonrpc: "2.0", id: 2, method: "resources/read", params: { uri: "shrimpl://conformance/version" } })
+  assert(contains(r2.result.contents[0].text, "shrimpl-2.0"))
+  let r3 = mcp.dispatch({ jsonrpc: "2.0", id: 3, method: "prompts/get", params: { name: "explain", arguments: { concept: "closures" } } })
+  assert_eq(r3.result.messages[0].content.text, "Explain closures simply.")
+
+test "plugin registry, hooks, and scoped tool calls":
+  let plist = plugins.list()
+  assert(len(plist) >= 1)
+  let evs = plugins.emit("deploy", "v2")
+  assert_eq(evs[0], "deployed:v2")
+  let h = plugins.call("audit_plugin", "tag_hash", "abc")
+  assert_eq(h, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")

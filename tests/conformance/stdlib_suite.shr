@@ -1,0 +1,42 @@
+# Conformance Suite — Standard Library (JSON, Bytes, Crypto, Lists, Result, Math)
+
+test "json canonicalization, path get/set, and schema validation":
+  let obj = { z: 1, a: [10, 20] }
+  assert_eq(json.canonical(obj), "\{\"a\":[10,20],\"z\":1}")
+  assert_eq(json.get(obj, "a[1]"), 20)
+  let updated = json.set(obj, "nested.flag", true)
+  assert_eq(json.get(updated, "nested.flag"), true)
+  let sch = { type: "object", required: ["id"], properties: { id: { type: "integer" } } }
+  assert(json.validate(sch, { id: 7 }).valid)
+  assert(not json.validate(sch, { id: "nope" }).valid)
+
+test "bytes and sovereign cryptography":
+  let raw = bytes.from_utf8("shrimpl")
+  let hx = bytes.to_hex(raw)
+  assert_eq(bytes.to_utf8(bytes.from_hex(hx)), "shrimpl")
+  let b58 = bytes.to_base58(raw)
+  assert_eq(bytes.to_utf8(bytes.from_base58(b58)), "shrimpl")
+  let tok = crypto.jwt_sign({ sub: "ada", role: "admin" }, "k1")
+  let claims = crypto.jwt_verify(tok, "k1")
+  assert_eq(claims.sub, "ada")
+  assert_eq(crypto.jwt_verify(tok, "wrong"), none)
+  let root1 = crypto.merkle_root(["a", "b", "c"])
+  let root2 = crypto.merkle_root(["a", "b", "c"])
+  assert_eq(root1, root2)
+  assert_eq(len(root1), 64)
+
+test "higher-order list ops, math, and result helpers":
+  func double(x):
+    x * 2
+  func is_big(x):
+    x > 4
+  func add2(a, b):
+    a + b
+  let nums = list.map([1, 2, 3, 4], double)
+  assert_eq(nums, [2, 4, 6, 8])
+  assert_eq(list.filter(nums, is_big), [6, 8])
+  assert_eq(list.reduce(nums, 0, add2), 20)
+  assert_eq(math.clamp(15, 0, 10), 10)
+  assert_eq(unwrap_or(ok(42), 0), 42)
+  assert_eq(unwrap_or(err("bad"), 99), 99)
+  assert(is_ok(ok(1)) and is_err(err("x")))

@@ -1,0 +1,84 @@
+# Shrimpl 2.0 — Deterministic Smart Contract with Atomic Rollback, Gas & Ed25519
+
+contract TokenVault:
+  "Deterministic multi-account token vault with Ed25519 withdrawal verification."
+  state:
+    owner: address = ""
+    total_supply: u64 = 0
+    balances: map = {}
+    nonces: map = {}
+  event Mint(to: address, amount: u64)
+  event Transfer(from: address, to: address, amount: u64)
+
+  init(owner: address):
+    self.owner = owner
+
+  action mint(caller: address, to: address, amount: u64) -> u64:
+    require(caller == self.owner, "only owner can mint")
+    require(amount > 0, "mint amount must be positive")
+    let prev = self.balances[to] ?? 0
+    self.balances[to] = checked_add(prev, amount)
+    self.total_supply = checked_add(self.total_supply, amount)
+    emit Mint(to: to, amount: amount)
+    self.balances[to]
+
+  action transfer_signed(from_addr: address, to_addr: address, amount: u64, sig: string) -> u64:
+    require(amount > 0, "transfer amount must be positive")
+    let nonce = self.nonces[from_addr] ?? 0
+    let payload = "transfer:{from_addr}:{to_addr}:{amount}:{nonce}"
+    require(crypto.ed25519_verify(from_addr, payload, sig), "invalid Ed25519 signature")
+    let bal = self.balances[from_addr] ?? 0
+    require(bal >= amount, "insufficient balance")
+    self.balances[from_addr] = checked_sub(bal, amount)
+    self.balances[to_addr] = checked_add(self.balances[to_addr] ?? 0, amount)
+    self.nonces[from_addr] = checked_add(nonce, 1)
+    emit Transfer(from: from_addr, to: to_addr, amount: amount)
+    self.balances[to_addr]
+
+  view balance_of(who: address) -> u64:
+    self.balances[who] ?? 0
+
+  view supply() -> u64:
+    self.total_supply
+
+let admin = crypto.ed25519_keygen()
+let alice = crypto.ed25519_keygen()
+let bob = crypto.ed25519_keygen()
+
+let vault = TokenVault(admin.address)
+vault.mint(admin.address, alice.address, 1000)
+let msg = "transfer:{alice.address}:{bob.address}:250:0"
+let sig = crypto.ed25519_sign(alice.private_key, msg)
+vault.transfer_signed(alice.address, bob.address, 250, sig)
+
+print("Vault state hash: {vault.state_hash()}")
+print("Alice: {vault.balance_of(alice.address)}, Bob: {vault.balance_of(bob.address)}, Gas: {vault.gas_used()}")
+
+test "smart contract atomic rollback, Ed25519 auth, and state_hash determinism":
+  let k_admin = crypto.ed25519_keygen()
+  let k_user = crypto.ed25519_keygen()
+  let v = TokenVault(k_admin.address)
+  assert_eq(v.mint(k_admin.address, k_user.address, 500), 500)
+  let h_before = v.state_hash()
+  let ev_before = len(v.events())
+
+  # Unauthorized mint must revert cleanly without changing state or events
+  let reverted = false
+  try:
+    v.mint(k_user.address, k_user.address, 9999)
+  catch e:
+    reverted = e.kind == "require"
+  assert(reverted, "unauthorized mint should revert")
+  assert_eq(v.state_hash(), h_before)
+  assert_eq(len(v.events()), ev_before)
+
+  # Tampered Ed25519 signature must revert cleanly
+  let bad_sig = crypto.ed25519_sign(k_admin.private_key, "wrong")
+  let sig_reverted = false
+  try:
+    v.transfer_signed(k_user.address, k_admin.address, 100, bad_sig)
+  catch e:
+    sig_reverted = e.kind == "require"
+  assert(sig_reverted, "tampered signature should revert")
+  assert_eq(v.balance_of(k_user.address), 500)
+  assert(v.gas_used() > 0)

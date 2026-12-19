@@ -1,0 +1,49 @@
+# Shrimpl 2.0 — Real-Time Bot & Infrastructure Gateway (WebSockets + Plugins + Webhook API)
+
+enum CommandKind:
+  Ping
+  Stats
+  Unknown
+
+func parse_command(text: string):
+  let clean = lower(trim(text))
+  if clean == "!ping":
+    return CommandKind.Ping
+  elif clean == "!stats":
+    return CommandKind.Stats
+  return CommandKind.Unknown
+
+plugin "mod_bot" version "2.0.0":
+  capability net, ws, compute
+  on "message" (msg):
+    match parse_command(msg.content):
+      case CommandKind.Ping:
+        return { reply: "Pong, {msg.author}!", kind: "ping" }
+      case CommandKind.Stats:
+        return { reply: "Shrimpl {sys.version()} on {sys.platform()}", kind: "stats" }
+      case _:
+        return { reply: none, kind: "ignored" }
+
+server 3100
+
+@rate_limit(20, 60)
+endpoint POST "/webhook/event":
+  let results = plugins.emit("message", body)
+  { handled: len(results), responses: results }
+
+websocket "/ws/gateway":
+  while true:
+    let raw = ws.recv()
+    if raw == none:
+      break
+    let res = plugins.emit("message", { author: "ws-user", content: raw })
+    ws.send(json.stringify(res))
+  ws.close()
+
+test "bot command routing through plugin event bus":
+  let r1 = plugins.emit("message", { author: "Ada", content: "!ping" })
+  assert_eq(r1[0].reply, "Pong, Ada!")
+  let r2 = plugins.emit("message", { author: "Ada", content: "!stats" })
+  assert(contains(r2[0].reply, "Shrimpl"))
+  let r3 = plugins.emit("message", { author: "Ada", content: "hello chat" })
+  assert_eq(r3[0].kind, "ignored")

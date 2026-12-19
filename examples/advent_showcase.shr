@@ -1,0 +1,38 @@
+# Shrimpl 2.0 — Systems, Concurrency, DataFrame & ML Showcase
+
+func compute_square_worker(in_ch, out_ch) -> int:
+  let processed = 0
+  while true:
+    let n = in_ch.recv()
+    if n == none:
+      break
+    out_ch.send(n * n)
+    processed += 1
+  processed
+
+let in_ch = channel()
+let out_ch = channel()
+let worker_task = spawn(compute_square_worker, in_ch, out_ch)
+
+for n in [2, 3, 5, 7]:
+  in_ch.send(n)
+in_ch.close()
+
+let squares = []
+repeat 4 times:
+  push(squares, out_ch.recv())
+let handled = worker_task.join()
+
+let csv_text = "item,price\nApple,2\nShrimp,5\n"
+let frame = df.from_csv(csv_text)
+let sim = ml.cosine_similarity([1, 2, 3], [2, 4, 6])
+
+print("Worker handled {handled} items -> squares={squares}")
+print("CSV columns={frame.columns}, cosine={sim}")
+
+test "concurrency, CSV dataframe, and ML cosine similarity":
+  assert_eq(handled, 4)
+  assert_eq(squares, [4, 9, 25, 49])
+  assert_eq(len(frame.rows), 2)
+  assert_eq(frame.rows[1][0], "Shrimp")
+  assert(sim > 0.999)

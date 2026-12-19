@@ -1,0 +1,70 @@
+# Conformance Suite — Core Shrimpl 2.0 Language Semantics
+
+enum Direction:
+  North
+  South
+  East
+  West
+
+class Vec2:
+  init(x: int, y: int):
+    self.x = x
+    self.y = y
+  func mag2() -> int:
+    self.x * self.x + self.y * self.y
+  static func zero():
+    Vec2(0, 0)
+
+func make_adder(base: int = 10):
+  let total = base
+  func add(n: int = 1) -> int:
+    total += n
+    total
+  return add
+
+test "strict equality, bitwise ops, and null coalescing":
+  assert("123" != 123)
+  assert(1 == 1.0)
+  assert_eq((1 << 6) | 5, 69)
+  assert_eq((0xFF & 0x0F) ^ 0x05, 10)
+  assert_eq(none ?? "fallback", "fallback")
+  assert_eq(0 ?? "fallback", 0)
+
+test "lexical closures, named args, and default args":
+  let a = make_adder(base=20)
+  assert_eq(a(), 21)
+  assert_eq(a(9), 30)
+
+test "classes, static methods, enums, and match":
+  let v = Vec2(3, 4)
+  assert_eq(v.mag2(), 25)
+  assert_eq(Vec2.zero().mag2(), 0)
+  let code = 0
+  match Direction.East:
+    case Direction.North:
+      code = 1
+    case Direction.East:
+      code = 3
+    case _:
+      code = 9
+  assert_eq(code, 3)
+
+test "loops, break, continue, and try-catch-finally":
+  let sum = 0
+  for i in range(1, 10):
+    if i == 3:
+      continue
+    if i == 6:
+      break
+    sum += i
+  assert_eq(sum, 12)
+  let caught = ""
+  let cleaned = false
+  try:
+    throw "boom"
+  catch e:
+    caught = e
+  finally:
+    cleaned = true
+  assert_eq(caught, "boom")
+  assert(cleaned)
