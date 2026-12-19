@@ -1,5 +1,5 @@
 CC ?= clang
-CFLAGS_BASE := -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter -Iinclude -D_POSIX_C_SOURCE=200809L -D_DARWIN_C_SOURCE
+CFLAGS_BASE := -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter -Iinclude -D_POSIX_C_SOURCE=200809L -D_XOPEN_SOURCE=700 -D_DEFAULT_SOURCE -D_DARWIN_C_SOURCE
 CFLAGS := $(CFLAGS_BASE) -O2
 CFLAGS_SAN := $(CFLAGS_BASE) -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer
 

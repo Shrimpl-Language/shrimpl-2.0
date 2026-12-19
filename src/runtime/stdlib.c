@@ -811,6 +811,8 @@ static bool json_validate_fn(ShVM *vm, int argc, ShValue *argv, ShValue *out) {
 /* ---------- bytes.* & crypto.* ---------- */
 
 static bool extract_bytes_or_str(ShVM *vm, ShValue v, const char *fn, const uint8_t **out, size_t *len) {
+    *out = NULL;
+    *len = 0;
     if (sh_is_obj(v, OBJ_BYTES)) {
         ShObjBytes *b = (ShObjBytes *)v.as.obj;
         *out = b->data; *len = b->len; return true;

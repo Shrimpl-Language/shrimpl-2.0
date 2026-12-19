@@ -60,12 +60,12 @@ jobs:
         run: |
           mkdir -p bin
           gcc -std=c11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -Iinclude \
-            -D_POSIX_C_SOURCE=200809L -DSHRIMPL_HAVE_TLS=1 -static \
+            -D_POSIX_C_SOURCE=200809L -D_XOPEN_SOURCE=700 -D_DEFAULT_SOURCE -DSHRIMPL_HAVE_TLS=1 -static \
             src/core/common.c src/core/diag.c src/core/json.c src/core/crypto.c src/core/csv.c src/core/crypto_tls.c \
             src/frontend/*.c src/vm/*.c src/runtime/*.c src/cli/*.c \
             -o bin/shrimpl-linux-x64 -lsqlite3 -lssl -lcrypto -lz -lpthread -lm
           gcc -std=c11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -Iinclude \
-            -D_POSIX_C_SOURCE=200809L -static \
+            -D_POSIX_C_SOURCE=200809L -D_XOPEN_SOURCE=700 -D_DEFAULT_SOURCE -static \
             src/core/common.c src/core/diag.c src/core/json.c src/core/crypto.c src/core/csv.c \
             src/frontend/*.c src/lsp/*.c \
             -o bin/shrimpl-lsp-linux-x64 -lm
