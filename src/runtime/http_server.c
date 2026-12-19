@@ -956,10 +956,14 @@ static ShHttpServer *start_server_impl(const ShModuleGraph *graph,
     pthread_cond_init(&srv->q_nonfull, NULL);
     rl_init(&srv->rl);
 
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setstacksize(&attr, 2 * 1024 * 1024);
     for (int i = 0; i < SH_HTTP_WORKERS; i++) {
-        pthread_create(&srv->workers[i], NULL, http_worker_main, srv);
+        pthread_create(&srv->workers[i], &attr, http_worker_main, srv);
     }
-    pthread_create(&srv->accept_thread, NULL, http_accept_main, srv);
+    pthread_create(&srv->accept_thread, &attr, http_accept_main, srv);
+    pthread_attr_destroy(&attr);
     return srv;
 }
 

@@ -126,15 +126,16 @@ static ShObjContractInst *active_contract_inst(ShVM *vm) {
 bool sh_vm_runtime_error(ShVM *vm, const char *kind, const char *fmt, ...) {
     ShStrBuf sb;
     sh_sb_init(&sb);
+    const char *safe_fmt = fmt ? fmt : "";
     va_list ap;
     va_start(ap, fmt);
     va_list ap2;
     va_copy(ap2, ap);
-    int n = vsnprintf(NULL, 0, fmt, ap);
+    int n = vsnprintf(NULL, 0, safe_fmt, ap);
     va_end(ap);
     if (n > 0) {
         sh_sb_reserve(&sb, (size_t)n);
-        vsnprintf(sb.data + sb.len, (size_t)n + 1, fmt, ap2);
+        vsnprintf(sb.data + sb.len, (size_t)n + 1, safe_fmt, ap2);
         sb.len += (size_t)n;
     }
     va_end(ap2);

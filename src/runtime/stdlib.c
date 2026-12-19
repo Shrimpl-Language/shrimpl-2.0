@@ -1656,7 +1656,12 @@ static bool nat_spawn(ShVM *vm, int argc, ShValue *argv, ShValue *out) {
         }
     }
 
-    if (pthread_create(&t->tid, NULL, spawn_worker_thread, t) != 0) {
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setstacksize(&attr, 2 * 1024 * 1024);
+    int rc = pthread_create(&t->tid, &attr, spawn_worker_thread, t);
+    pthread_attr_destroy(&attr);
+    if (rc != 0) {
         t->joined = true;
         task_release(t);
         return sh_vm_runtime_error(vm, "concurrency", "Failed to spawn worker thread");
