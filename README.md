@@ -3,6 +3,7 @@
 [![Shrimpl 2.0 CI](https://github.com/Shrimpl-Language/shrimpl-2.0/actions/workflows/ci.yml/badge.svg)](https://github.com/Shrimpl-Language/shrimpl-2.0/actions)
 [![Release v2.0.0](https://img.shields.io/badge/release-v2.0.0-f5b82e)](https://github.com/Shrimpl-Language/shrimpl-2.0/releases/tag/v2.0.0)
 [![Live Sandbox](https://img.shields.io/badge/try_live-C11_VM_Sandbox-0f8a7a)](https://shrimpl-dev.netlify.app)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 
 A small, from-scratch **C11** programming language, bytecode VM, and libc-only LSP — zero Rust, zero LLVM, builds in ~5 seconds from a clean clone.
 
@@ -67,3 +68,7 @@ python3 tests/test_mcp.py # End-to-end stdio MCP JSON-RPC 2.0 tests
 ```
 
 See [SPEC.md](SPEC.md) for the complete language reference.
+
+## License
+
+Shrimpl 2.0 is licensed under the **MIT + NO CLAUDE License (`MITNC-1.0`, `SPDX-License-Identifier: LicenseRef-MITNC-1.0`)** — permissive MIT-style source-available terms for everyone except Anthropic, PBC. See [LICENSE](LICENSE).

@@ -123,3 +123,10 @@ Guaranteed contract invariants:
 - **Encrypted & Signed Container (`.shre`)**: `shrimpl seal app.shr -o app.shre --key-env SHRIMPL_KEY [--sign <ed25519_priv>]` encrypts `.shrb` with **AES-256-GCM** (PBKDF2-HMAC-SHA256 100,000 iterations or raw `hex:` 32-byte key) and signs header + ciphertext with **Ed25519**. Verify integrity without the decryption key via `shrimpl verify app.shre --pub <pub>`.
 - **Single-File Standalone Bundle**: `shrimpl bundle app.shr -o app [--key-env SHRIMPL_KEY] [--sign <priv>]` produces a standalone executable with embedded `.shrb`/`.shre` payload.
 - **Ahead-of-Time Native Binary**: `shrimpl build --native app.shr -o app [--emit-c app.c] [--key-env SHRIMPL_KEY]` emits C11, compiles with `clang -O2` against `libshrimpl_rt.a`, and strips local symbols.
+
+
+---
+
+## License
+
+This specification and the Shrimpl 2.0 implementation are licensed under the **MIT + NO CLAUDE License (`MITNC-1.0`, `SPDX-License-Identifier: LicenseRef-MITNC-1.0`)**. See [LICENSE](LICENSE).
