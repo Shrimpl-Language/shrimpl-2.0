@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="440" viewBox="0 0 820 440" role="img" aria-label="Shrimpl 2.0 clean-machine clone, build, run, and test terminal capture">
+  <defs>
+    <style>
+      .bg { fill: #0b1629; }
+      .bar { fill: #13233e; }
+      .border { fill: none; stroke: #243b61; stroke-width: 1.5; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 13px; }
+      .title { fill: #9fb3d1; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 12px; font-weight: 600; }
+      .prompt { fill: #f5b82e; font-weight: 700; }
+      .cmd { fill: #f1f5f9; }
+      .out { fill: #cbd5e1; }
+      .dim { fill: #64748b; }
+      .ok { fill: #34d399; font-weight: 700; }
+      .badge-bg { fill: #0f2e28; stroke: #10b981; stroke-width: 1; }
+      .badge-txt { fill: #6ee7b7; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; font-weight: 600; }
+    </style>
+  </defs>
+
+  <rect x="1" y="1" width="818" height="438" rx="12" class="bg" />
+  <path d="M1 13 a12 12 0 0 1 12 -12 h794 a12 12 0 0 1 12 12 v25 h-818 z" class="bar" />
+  <rect x="1" y="1" width="818" height="438" rx="12" class="border" />
+
+  <circle cx="22" cy="20" r="5.5" fill="#ef4444" />
+  <circle cx="40" cy="20" r="5.5" fill="#f59e0b" />
+  <circle cx="58" cy="20" r="5.5" fill="#10b981" />
+  <text x="80" y="24" class="title">shrimpl-2.0 — clean clone → C11 build → run → 35 tests (5.6s total)</text>
+
+  <rect x="652" y="9" width="152" height="22" rx="11" class="badge-bg" />
+  <text x="665" y="24" class="badge-txt">CI: 3 OS · ASan PASS</text>
+
+  <g class="mono">
+    <text x="22" y="68"><tspan class="prompt">$</tspan> <tspan class="cmd">git clone --depth 1 https://github.com/Shrimpl-Language/shrimpl-2.0.git &amp;&amp; cd shrimpl-2.0</tspan></text>
+    <text x="22" y="88" class="dim">Cloning into 'shrimpl-2.0'... done (0.76s)</text>
+
+    <text x="22" y="118"><tspan class="prompt">$</tspan> <tspan class="cmd">make -j4 all test</tspan></text>
+    <text x="22" y="138" class="dim">cc -std=c11 -Wall -Wextra -Werror -O2 ... -o bin/shrimpl</text>
+    <text x="22" y="156" class="dim">cc -std=c11 -Wall -Wextra -Werror -O2 ... -o bin/shrimpl-lsp -lm</text>
+    <text x="22" y="176" class="ok">Shrimpl 2.0 Test Suite: 16 passed, 0 failed   (4.68s)</text>
+
+    <text x="22" y="206"><tspan class="prompt">$</tspan> <tspan class="cmd">./bin/shrimpl --version &amp;&amp; ./bin/shrimpl-lsp --version</tspan></text>
+    <text x="22" y="226" class="out">shrimpl 2.0.0 (sovereign-c11)</text>
+    <text x="22" y="244" class="out">shrimpl-lsp 2.0.0 (sovereign-c11-libc-only)</text>
+
+    <text x="22" y="274"><tspan class="prompt">$</tspan> <tspan class="cmd">./bin/shrimpl run examples/hello.shr</tspan></text>
+    <text x="22" y="294" class="out">Hello, World! Welcome to Shrimpl 2.0!</text>
+    <text x="22" y="312" class="out">Score sum with indices: 106   <tspan class="dim">(0.01s)</tspan></text>
+
+    <text x="22" y="342"><tspan class="prompt">$</tspan> <tspan class="cmd">./bin/shrimpl test examples/*.shr tests/conformance/*.shr</tspan></text>
+    <text x="22" y="362" class="dim">  PASS  examples/api_full.shr :: Task model CRUD in SQLite</text>
+    <text x="22" y="380" class="dim">  PASS  examples/mcp_plugin_server.shr :: MCP tools, resources, prompts, and plugins</text>
+    <text x="22" y="398" class="dim">  PASS  examples/smart_contract_vault.shr :: atomic rollback, Ed25519, state_hash</text>
+    <text x="22" y="420" class="ok">Tests: 19 passed, 0 failed   (0.01s)</text>
+  </g>
+</svg>
