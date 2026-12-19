@@ -46,3 +46,43 @@ jobs:
         run: |
           make lsp-macos-universal
           otool -L bin/shrimpl-lsp bin/shrimpl-lsp-darwin-arm64 bin/shrimpl-lsp-darwin-x64
+
+  build-linux-static:
+    runs-on: ubuntu-latest
+    container: alpine:3.20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install static C11 toolchain & static libs
+        run: apk add --no-cache gcc musl-dev make sqlite-dev sqlite-static openssl-dev openssl-libs-static zlib-static pkgconfig file
+
+      - name: Build static Linux x86_64 binaries (musl + SQLite + OpenSSL)
+        run: |
+          mkdir -p bin
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -Iinclude \
+            -D_POSIX_C_SOURCE=200809L -DSHRIMPL_HAVE_TLS=1 -static \
+            src/core/common.c src/core/diag.c src/core/json.c src/core/crypto.c src/core/csv.c src/core/crypto_tls.c \
+            src/frontend/*.c src/vm/*.c src/runtime/*.c src/cli/*.c \
+            -o bin/shrimpl-linux-x64 -lsqlite3 -lssl -lcrypto -lz -lpthread -lm
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -Iinclude \
+            -D_POSIX_C_SOURCE=200809L -static \
+            src/core/common.c src/core/diag.c src/core/json.c src/core/crypto.c src/core/csv.c \
+            src/frontend/*.c src/lsp/*.c \
+            -o bin/shrimpl-lsp-linux-x64 -lm
+          strip bin/shrimpl-linux-x64 bin/shrimpl-lsp-linux-x64
+          file bin/shrimpl-linux-x64 bin/shrimpl-lsp-linux-x64
+          ls -lh bin/shrimpl-linux-x64 bin/shrimpl-lsp-linux-x64
+
+      - name: Verify static Linux x86_64 binary
+        run: |
+          ./bin/shrimpl-linux-x64 --version
+          ./bin/shrimpl-lsp-linux-x64 --version
+          ./bin/shrimpl-linux-x64 test examples/*.shr tests/conformance/*.shr
+
+      - name: Upload static Linux x86_64 binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: shrimpl-linux-x64-static
+          path: |
+            bin/shrimpl-linux-x64
+            bin/shrimpl-lsp-linux-x64

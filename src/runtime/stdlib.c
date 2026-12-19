@@ -2406,7 +2406,13 @@ static bool time_now_ms_fn(ShVM *vm, int argc, ShValue *argv, ShValue *out) {
 static bool time_sleep_fn(ShVM *vm, int argc, ShValue *argv, ShValue *out) {
     if (argc != 1) return sh_vm_runtime_error(vm, "arity", "time.sleep(ms) expects 1 arg");
     double ms; if (!to_double_arg(vm, argv[0], "time.sleep", &ms)) return false;
-    if (ms > 0) usleep((useconds_t)(ms * 1000.0));
+    if (ms > 0) {
+        struct timespec ts;
+        ts.tv_sec = (time_t)(ms / 1000.0);
+        ts.tv_nsec = (long)((ms - (double)ts.tv_sec * 1000.0) * 1000000.0);
+        if (ts.tv_nsec < 0) ts.tv_nsec = 0;
+        nanosleep(&ts, NULL);
+    }
     *out = sh_val_none();
     return true;
 }

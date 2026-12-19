@@ -1,6 +1,7 @@
 #include "shrimpl/lsp.h"
 
 #include <ctype.h>
+#include <strings.h>
 
 ShJson *sh_lsp_read_message(FILE *in) {
     char line[4096];

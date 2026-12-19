@@ -622,7 +622,7 @@ static ShExpr *parse_bin_prec(Parser *P, int min_prec) {
     P->depth++;
     ShExpr *left = parse_unary(P);
     for (;;) {
-        ShBinOp op;
+        ShBinOp op = BIN_ADD;
         bool two_tok = false;
         int prec = bin_prec(P, &op, &two_tok);
         if (prec < min_prec) break;

@@ -13,6 +13,7 @@
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
+#include <strings.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <time.h>
@@ -992,7 +993,8 @@ void sh_http_server_wait(ShHttpServer *srv) {
     signal(SIGINT, sig_handler);
     signal(SIGTERM, sig_handler);
     while (!srv->stop_flag && !g_sig_stop) {
-        usleep(50000);
+        struct timespec ts = {0, 50000000L};
+        nanosleep(&ts, NULL);
     }
     sh_http_server_stop(srv);
 }
