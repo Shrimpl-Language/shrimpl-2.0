@@ -57,6 +57,8 @@ static ShObjMap *add_namespace(ShVM *vm, const char *name) {
 }
 
 static bool require_str(ShVM *vm, ShValue v, const char *fn, const char **out, size_t *out_len) {
+    *out = NULL;
+    if (out_len) *out_len = 0;
     if (!sh_is_obj(v, OBJ_STRING)) {
         return sh_vm_runtime_error(vm, "type", "%s expects a string, got %s", fn, sh_val_type_name(v));
     }
@@ -67,6 +69,7 @@ static bool require_str(ShVM *vm, ShValue v, const char *fn, const char **out, s
 }
 
 static bool to_double_arg(ShVM *vm, ShValue v, const char *fn, double *out) {
+    *out = 0.0;
     if (v.kind == VAL_INT) { *out = (double)v.as.i; return true; }
     if (v.kind == VAL_FLOAT) { *out = v.as.f; return true; }
     return sh_vm_runtime_error(vm, "type", "%s expects a number, got %s", fn, sh_val_type_name(v));
