@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+# Copyright (c) 2025-2026 Aisen D. Lopez-Ramos & BDT Apex Engineering
 """End-to-end stdio LSP test suite for Shrimpl 2.0 (runs against normal & ASan/UBSan binaries)."""
 import json
 import os

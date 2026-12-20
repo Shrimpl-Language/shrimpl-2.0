@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+# Copyright (c) 2025-2026 Aisen D. Lopez-Ramos & BDT Apex Engineering
+
 # Shrimpl 2.0 — First-Class MCP Server & Capability-Scoped Plugin System
 # Run over stdio:  ./bin/shrimpl mcp examples/mcp_plugin_server.shr
 # Or over HTTP:    ./bin/shrimpl run examples/mcp_plugin_server.shr (POST /__shrimpl/mcp)

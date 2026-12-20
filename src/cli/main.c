@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
+// Copyright (c) 2025-2026 Aisen D. Lopez-Ramos & BDT Apex Engineering
+
 #include "shrimpl/bytecode_io.h"
 #include "shrimpl/common.h"
 #include "shrimpl/runner.h"

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0
+// Copyright (c) 2025-2026 Aisen D. Lopez-Ramos & BDT Apex Engineering
+
 #ifndef SHRIMPL_LEXER_H
 #define SHRIMPL_LEXER_H
 
