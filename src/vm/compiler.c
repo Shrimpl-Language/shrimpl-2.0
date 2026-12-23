@@ -107,7 +107,9 @@ static void end_scope(Compiler *C, ShSpan sp, bool keep_tos) {
     C->scope_depth--;
     if (!keep_tos) {
         while (C->local_count > 0 && C->locals[C->local_count - 1].depth > C->scope_depth) {
-            if (C->locals[C->local_count - 1].is_captured) {
+            int idx = C->local_count - 1;
+            sh_chunk_close_local(cur_chunk(C), (uint16_t)idx, cur_chunk(C)->count);
+            if (C->locals[idx].is_captured) {
                 emit_byte(C, OP_CLOSE_UPVALUE, sp);
             } else {
                 emit_byte(C, OP_POP, sp);
@@ -118,6 +120,8 @@ static void end_scope(Compiler *C, ShSpan sp, bool keep_tos) {
         /* Count popped locals without clobbering TOS value (caller handles slot) */
         int to_pop = 0;
         while (C->local_count > 0 && C->locals[C->local_count - 1].depth > C->scope_depth) {
+            int idx = C->local_count - 1;
+            sh_chunk_close_local(cur_chunk(C), (uint16_t)idx, cur_chunk(C)->count);
             to_pop++;
             C->local_count--;
         }
@@ -127,10 +131,14 @@ static void end_scope(Compiler *C, ShSpan sp, bool keep_tos) {
 
 static int add_local(Compiler *C, const char *name) {
     if (C->local_count >= 512) return 511;
-    Local *loc = &C->locals[C->local_count];
+    int slot = C->local_count;
+    Local *loc = &C->locals[slot];
     loc->name = name;
     loc->depth = C->scope_depth;
     loc->is_captured = false;
+    if (name && name[0]) {
+        sh_chunk_record_local(cur_chunk(C), (uint16_t)slot, name, cur_chunk(C)->count);
+    }
     return C->local_count++;
 }
 

@@ -432,8 +432,11 @@ const char *sh_val_type_name(ShValue v) {
                     if (hk == HANDLE_CHANNEL) return "channel";
                     if (hk == HANDLE_TASK) return "task";
                     if (hk == HANDLE_WS) return "ws";
+                    if (hk == HANDLE_OPTIMIZER) return "optimizer";
+                    if (hk == HANDLE_TOKENIZER) return "tokenizer";
                     return "socket";
                 }
+                case OBJ_TENSOR: return "tensor";
                 case OBJ_UPVALUE: return "upvalue";
             }
     }
@@ -492,6 +495,16 @@ void sh_val_format(ShValue v, ShStrBuf *out, bool repr) {
                 case OBJ_INSTANCE: {
                     ShObjInstance *in = (ShObjInstance *)v.as.obj;
                     sh_sb_printf(out, "<%s instance>", in->klass->name);
+                    break;
+                }
+                case OBJ_TENSOR: {
+                    ShObjTensor *t = (ShObjTensor *)v.as.obj;
+                    sh_sb_append(out, "Tensor(shape=[");
+                    for (int i = 0; i < t->ndim; i++) {
+                        if (i > 0) sh_sb_append(out, ", ");
+                        sh_sb_printf(out, "%zu", t->shape[i]);
+                    }
+                    sh_sb_printf(out, "], requires_grad=%s)", t->requires_grad ? "true" : "false");
                     break;
                 }
                 case OBJ_CONTRACT_INST: {
@@ -558,6 +571,16 @@ ShJson *sh_val_to_json(ShValue v) {
                     return sh_val_to_json(sh_val_obj(((ShObjInstance *)v.as.obj)->fields));
                 case OBJ_CONTRACT_INST:
                     return sh_val_to_json(sh_val_obj(((ShObjContractInst *)v.as.obj)->state));
+                case OBJ_TENSOR: {
+                    ShObjTensor *t = (ShObjTensor *)v.as.obj;
+                    ShJson *o = sh_json_object();
+                    sh_json_object_set(o, "type", sh_json_string("tensor"));
+                    ShJson *sh = sh_json_array();
+                    for (int i = 0; i < t->ndim; i++) sh_json_array_push(sh, sh_json_int((int64_t)t->shape[i]));
+                    sh_json_object_set(o, "shape", sh);
+                    sh_json_object_set(o, "size", sh_json_int((int64_t)t->size));
+                    return o;
+                }
                 default: {
                     ShStrBuf sb;
                     sh_sb_init(&sb);

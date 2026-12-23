@@ -22,10 +22,14 @@ ifndef SHRIMPL_NO_TLS
 endif
 
 RUNTIME_LIBS := -lsqlite3 -lpthread -lm $(TLS_LIBS)
+ifeq ($(UNAME_S),Darwin)
+  RUNTIME_LIBS += -framework Accelerate
+endif
 LSP_LIBS := -lm
 
 CORE_SRCS := \
 	src/core/common.c \
+	src/core/platform.c \
 	src/core/diag.c \
 	src/core/json.c \
 	src/core/crypto.c \
@@ -43,7 +47,7 @@ CLI_SRCS := $(wildcard src/cli/*.c)
 BIN_DIR := bin
 OBJ_DIR := build
 
-.PHONY: all lsp lsp-macos-universal test test-san clean
+.PHONY: all lsp lsp-macos-universal test test-san fuzz-smoke clean
 
 all: $(BIN_DIR)/shrimpl $(BIN_DIR)/shrimpl-lsp $(OBJ_DIR)/libshrimpl_rt.a
 
@@ -83,11 +87,19 @@ $(BIN_DIR)/test_runner: $(TEST_SRCS) | $(BIN_DIR)
 $(BIN_DIR)/test_runner_san: $(TEST_SRCS) | $(BIN_DIR)
 	$(CC) $(CFLAGS_SAN) $(TLS_FLAGS) $^ -o $@ $(RUNTIME_LIBS)
 
+FUZZ_SRCS := tests/fuzz_harness.c $(CORE_SRCS) $(CORE_TLS_SRCS) $(FRONTEND_SRCS) $(VM_SRCS) $(RUNTIME_SRCS)
+
+$(BIN_DIR)/fuzz_smoke: $(FUZZ_SRCS) | $(BIN_DIR)
+	$(CC) $(CFLAGS_SAN) $(TLS_FLAGS) $^ -o $@ $(RUNTIME_LIBS)
+
 test: $(BIN_DIR)/test_runner
 	./$(BIN_DIR)/test_runner
 
 test-san: $(BIN_DIR)/test_runner_san
 	./$(BIN_DIR)/test_runner_san
+
+fuzz-smoke: $(BIN_DIR)/fuzz_smoke
+	./$(BIN_DIR)/fuzz_smoke
 
 clean:
 	rm -rf $(BIN_DIR) $(OBJ_DIR)

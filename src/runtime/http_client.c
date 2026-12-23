@@ -3,16 +3,11 @@
 
 #include "shrimpl/http_client.h"
 #include "shrimpl/crypto.h"
+#include "shrimpl/platform.h"
+#include "shrimpl/platform_net.h"
 
-#include <arpa/inet.h>
 #include <ctype.h>
 #include <errno.h>
-#include <netdb.h>
-#include <netinet/in.h>
-#include <strings.h>
-#include <sys/socket.h>
-#include <sys/time.h>
-#include <unistd.h>
 
 #ifdef SHRIMPL_HAVE_TLS
 #include <openssl/err.h>
@@ -134,7 +129,8 @@ static bool parse_url(const char *url, ParsedUrl *out, char **out_err) {
     return true;
 }
 
-static int connect_socket(const char *host, uint16_t port, int timeout_ms, bool check_ssrf, char **out_err) {
+static sh_socket_t connect_socket(const char *host, uint16_t port, int timeout_ms, bool check_ssrf, char **out_err) {
+    sh_net_init();
     struct addrinfo hints, *res = NULL;
     memset(&hints, 0, sizeof(hints));
     hints.ai_family = AF_UNSPEC;
@@ -149,36 +145,32 @@ static int connect_socket(const char *host, uint16_t port, int timeout_ms, bool 
             sh_sb_printf(&sb, "DNS resolution failed for '%s': %s", host, gai_strerror(gai));
             *out_err = sb.data;
         }
-        return -1;
+        return SH_INVALID_SOCKET;
     }
 
-    int fd = -1;
+    sh_socket_t fd = SH_INVALID_SOCKET;
     bool blocked_ssrf = false;
     for (struct addrinfo *ai = res; ai != NULL; ai = ai->ai_next) {
         if (check_ssrf && !allow_private_net() && is_private_sockaddr(ai->ai_addr)) {
             blocked_ssrf = true;
             continue;
         }
-        int s = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
-        if (s < 0) continue;
+        sh_socket_t s = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+        if (s == SH_INVALID_SOCKET) continue;
 
         if (timeout_ms > 0) {
-            struct timeval tv;
-            tv.tv_sec = timeout_ms / 1000;
-            tv.tv_usec = (timeout_ms % 1000) * 1000;
-            setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-            setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+            sh_sock_set_timeout(s, timeout_ms);
         }
 
-        if (connect(s, ai->ai_addr, ai->ai_addrlen) == 0) {
+        if (connect(s, ai->ai_addr, (sh_socklen_t)ai->ai_addrlen) == 0) {
             fd = s;
             break;
         }
-        close(s);
+        sh_sock_close(s);
     }
     freeaddrinfo(res);
 
-    if (fd < 0 && out_err) {
+    if (fd == SH_INVALID_SOCKET && out_err) {
         if (blocked_ssrf) {
             *out_err = sh_strdup("SSRF protection blocked connection to private/loopback address (set SHRIMPL_ALLOW_PRIVATE_NET=1 to allow)");
         } else {
@@ -191,7 +183,7 @@ static int connect_socket(const char *host, uint16_t port, int timeout_ms, bool 
 }
 
 typedef struct {
-    int fd;
+    sh_socket_t fd;
 #ifdef SHRIMPL_HAVE_TLS
     SSL_CTX *ctx;
     SSL *ssl;
@@ -202,30 +194,30 @@ static bool stream_write_all(Stream *st, const void *buf, size_t len) {
     const uint8_t *p = (const uint8_t *)buf;
     size_t sent = 0;
     while (sent < len) {
-        ssize_t n;
+        int n;
 #ifdef SHRIMPL_HAVE_TLS
         if (st->ssl) n = SSL_write(st->ssl, p + sent, (int)(len - sent));
         else
 #endif
-            n = send(st->fd, p + sent, len - sent, 0);
+            n = sh_sock_send(st->fd, p + sent, len - sent);
         if (n <= 0) return false;
         sent += (size_t)n;
     }
     return true;
 }
 
-static ssize_t stream_read_some(Stream *st, void *buf, size_t cap) {
+static int stream_read_some(Stream *st, void *buf, size_t cap) {
 #ifdef SHRIMPL_HAVE_TLS
     if (st->ssl) return SSL_read(st->ssl, buf, (int)cap);
 #endif
-    return recv(st->fd, buf, cap, 0);
+    return sh_sock_recv(st->fd, buf, cap);
 }
 
 static bool stream_read_exact(Stream *st, void *buf, size_t len) {
     uint8_t *p = (uint8_t *)buf;
     size_t got = 0;
     while (got < len) {
-        ssize_t n = stream_read_some(st, p + got, len - got);
+        int n = stream_read_some(st, p + got, len - got);
         if (n <= 0) return false;
         got += (size_t)n;
     }
@@ -237,7 +229,7 @@ static void stream_close(Stream *st) {
     if (st->ssl) { SSL_shutdown(st->ssl); SSL_free(st->ssl); st->ssl = NULL; }
     if (st->ctx) { SSL_CTX_free(st->ctx); st->ctx = NULL; }
 #endif
-    if (st->fd >= 0) { close(st->fd); st->fd = -1; }
+    if (st->fd != SH_INVALID_SOCKET) { sh_sock_close(st->fd); st->fd = SH_INVALID_SOCKET; }
 }
 
 static bool stream_open_tls(Stream *st, const char *host, char **out_err) {
@@ -252,7 +244,7 @@ static bool stream_open_tls(Stream *st, const char *host, char **out_err) {
     st->ssl = SSL_new(st->ctx);
     if (!st->ssl) { if (out_err) *out_err = sh_strdup("SSL_new failed"); return false; }
     SSL_set_tlsext_host_name(st->ssl, host);
-    SSL_set_fd(st->ssl, st->fd);
+    SSL_set_fd(st->ssl, (int)st->fd);
     if (SSL_connect(st->ssl) != 1) {
         if (out_err) *out_err = sh_strdup("TLS handshake failed");
         return false;
@@ -311,7 +303,7 @@ bool sh_http_request(const char *method, const char *url,
     Stream st;
     memset(&st, 0, sizeof(st));
     st.fd = connect_socket(pu.host, pu.port, timeout_ms > 0 ? timeout_ms : 15000, true, out_err);
-    if (st.fd < 0) return false;
+    if (st.fd == SH_INVALID_SOCKET) return false;
     if (use_tls && !stream_open_tls(&st, pu.host, out_err)) {
         stream_close(&st);
         return false;
@@ -331,7 +323,7 @@ bool sh_http_request(const char *method, const char *url,
             const char *k = headers_obj->as.obj.entries[i].key;
             const ShJson *v = headers_obj->as.obj.entries[i].value;
             if (!v || v->kind != SH_JSON_STRING) continue;
-            if (strcasecmp(k, "content-length") == 0) has_cl = true;
+            if (sh_strcasecmp(k, "content-length") == 0) has_cl = true;
             sh_sb_printf(&req, "%s: %s\r\n", k, v->as.str.data);
         }
     }
@@ -390,7 +382,7 @@ bool sh_http_request(const char *method, const char *url,
             size_t vlen = (size_t)(next - vs);
             sh_json_object_set(out->headers, k, sh_json_string_len(vs, vlen));
             if (strcmp(k, "transfer-encoding") == 0 && vlen >= 7 &&
-                strncasecmp(vs, "chunked", 7) == 0) {
+                sh_strncasecmp(vs, "chunked", 7) == 0) {
                 is_chunked = true;
             }
             free(k);
@@ -420,7 +412,7 @@ struct ShWsConn {
     bool closed;
 };
 
-ShWsConn *sh_ws_wrap_server_fd(int fd, void *ssl_ptr, void *ssl_ctx_ptr) {
+ShWsConn *sh_ws_wrap_server_fd(sh_socket_t fd, void *ssl_ptr, void *ssl_ctx_ptr) {
     ShWsConn *ws = sh_calloc(1, sizeof(ShWsConn));
     ws->st.fd = fd;
 #ifdef SHRIMPL_HAVE_TLS
@@ -442,7 +434,7 @@ ShWsConn *sh_ws_connect(const char *url, const ShJson *headers_obj, int timeout_
     ShWsConn *ws = sh_calloc(1, sizeof(ShWsConn));
     ws->is_client = true;
     ws->st.fd = connect_socket(pu.host, pu.port, timeout_ms > 0 ? timeout_ms : 15000, true, out_err);
-    if (ws->st.fd < 0) { free(ws); return NULL; }
+    if (ws->st.fd == SH_INVALID_SOCKET) { free(ws); return NULL; }
     if (use_tls && !stream_open_tls(&ws->st, pu.host, out_err)) {
         stream_close(&ws->st);
         free(ws);
@@ -643,24 +635,24 @@ void sh_ws_free(ShWsConn *ws) {
 /* ---------- Raw TCP Sockets ---------- */
 
 struct ShTcpConn {
-    int fd;
+    sh_socket_t fd;
 };
 
 struct ShTcpListener {
-    int fd;
+    sh_socket_t fd;
     uint16_t port;
 };
 
 ShTcpConn *sh_tcp_connect(const char *host, uint16_t port, int timeout_ms, char **out_err) {
-    int fd = connect_socket(host, port, timeout_ms > 0 ? timeout_ms : 10000, false, out_err);
-    if (fd < 0) return NULL;
+    sh_socket_t fd = connect_socket(host, port, timeout_ms > 0 ? timeout_ms : 10000, false, out_err);
+    if (fd == SH_INVALID_SOCKET) return NULL;
     ShTcpConn *c = sh_calloc(1, sizeof(ShTcpConn));
     c->fd = fd;
     return c;
 }
 
 bool sh_tcp_write(ShTcpConn *c, const char *data, size_t len, char **out_err) {
-    if (!c || c->fd < 0) { if (out_err) *out_err = sh_strdup("TCP socket is closed"); return false; }
+    if (!c || c->fd == SH_INVALID_SOCKET) { if (out_err) *out_err = sh_strdup("TCP socket is closed"); return false; }
     Stream st;
     memset(&st, 0, sizeof(st));
     st.fd = c->fd;
@@ -674,11 +666,11 @@ bool sh_tcp_write(ShTcpConn *c, const char *data, size_t len, char **out_err) {
 bool sh_tcp_read(ShTcpConn *c, size_t max_bytes, char **out_data, size_t *out_len, char **out_err) {
     *out_data = NULL;
     *out_len = 0;
-    if (!c || c->fd < 0) { if (out_err) *out_err = sh_strdup("TCP socket is closed"); return false; }
+    if (!c || c->fd == SH_INVALID_SOCKET) { if (out_err) *out_err = sh_strdup("TCP socket is closed"); return false; }
     if (max_bytes == 0) max_bytes = 4096;
     if (max_bytes > 1024u * 1024u) max_bytes = 1024u * 1024u;
     char *buf = sh_malloc(max_bytes + 1);
-    ssize_t n = recv(c->fd, buf, max_bytes, 0);
+    int n = sh_sock_recv(c->fd, buf, max_bytes);
     if (n < 0) {
         free(buf);
         if (out_err) *out_err = sh_strdup("TCP read failed");
@@ -691,7 +683,7 @@ bool sh_tcp_read(ShTcpConn *c, size_t max_bytes, char **out_data, size_t *out_le
 }
 
 void sh_tcp_close(ShTcpConn *c) {
-    if (c && c->fd >= 0) { close(c->fd); c->fd = -1; }
+    if (c && c->fd != SH_INVALID_SOCKET) { sh_sock_close(c->fd); c->fd = SH_INVALID_SOCKET; }
 }
 
 void sh_tcp_free(ShTcpConn *c) {
@@ -701,10 +693,11 @@ void sh_tcp_free(ShTcpConn *c) {
 }
 
 ShTcpListener *sh_tcp_listen(const char *host, uint16_t port, char **out_err) {
-    int fd = socket(AF_INET, SOCK_STREAM, 0);
-    if (fd < 0) { if (out_err) *out_err = sh_strdup("socket() failed"); return NULL; }
+    sh_net_init();
+    sh_socket_t fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd == SH_INVALID_SOCKET) { if (out_err) *out_err = sh_strdup("socket() failed"); return NULL; }
     int opt = 1;
-    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, (const char *)&opt, sizeof(opt));
 
     struct sockaddr_in addr;
     memset(&addr, 0, sizeof(addr));
@@ -718,10 +711,10 @@ ShTcpListener *sh_tcp_listen(const char *host, uint16_t port, char **out_err) {
 
     if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0 || listen(fd, 64) < 0) {
         if (out_err) *out_err = sh_strdup("TCP bind/listen failed");
-        close(fd);
+        sh_sock_close(fd);
         return NULL;
     }
-    socklen_t alen = sizeof(addr);
+    sh_socklen_t alen = (sh_socklen_t)sizeof(addr);
     getsockname(fd, (struct sockaddr *)&addr, &alen);
 
     ShTcpListener *l = sh_calloc(1, sizeof(ShTcpListener));
@@ -735,16 +728,16 @@ uint16_t sh_tcp_listener_port(const ShTcpListener *l) {
 }
 
 ShTcpConn *sh_tcp_accept(ShTcpListener *l, char **out_err) {
-    if (!l || l->fd < 0) { if (out_err) *out_err = sh_strdup("TCP listener is closed"); return NULL; }
-    int cfd = accept(l->fd, NULL, NULL);
-    if (cfd < 0) { if (out_err) *out_err = sh_strdup("TCP accept failed"); return NULL; }
+    if (!l || l->fd == SH_INVALID_SOCKET) { if (out_err) *out_err = sh_strdup("TCP listener is closed"); return NULL; }
+    sh_socket_t cfd = accept(l->fd, NULL, NULL);
+    if (cfd == SH_INVALID_SOCKET) { if (out_err) *out_err = sh_strdup("TCP accept failed"); return NULL; }
     ShTcpConn *c = sh_calloc(1, sizeof(ShTcpConn));
     c->fd = cfd;
     return c;
 }
 
 void sh_tcp_listener_close(ShTcpListener *l) {
-    if (l && l->fd >= 0) { close(l->fd); l->fd = -1; }
+    if (l && l->fd != SH_INVALID_SOCKET) { sh_sock_close(l->fd); l->fd = SH_INVALID_SOCKET; }
 }
 
 void sh_tcp_listener_free(ShTcpListener *l) {

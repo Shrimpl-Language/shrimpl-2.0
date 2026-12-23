@@ -3,8 +3,8 @@
 
 #include "shrimpl/module.h"
 #include "shrimpl/parser.h"
+#include "shrimpl/platform.h"
 
-#include <limits.h>
 #include <stdlib.h>
 
 void sh_module_graph_init(ShModuleGraph *g) {
@@ -61,11 +61,7 @@ static char *join_path(const char *dir, const char *rel) {
 }
 
 static char *canonicalize_path(const char *path) {
-    char resolved[PATH_MAX];
-    if (realpath(path, resolved) != NULL) {
-        return sh_strdup(resolved);
-    }
-    return sh_strdup(path);
+    return sh_realpath(path);
 }
 
 static const ShFileOverlay *find_overlay(const char *path, const char *canon,
@@ -88,6 +84,44 @@ static int find_loaded(const ShModuleGraph *g, const char *canon) {
         }
     }
     return -1;
+}
+
+static char *resolve_import_path(const char *base_dir, const char *spec) {
+    char *direct = join_path(base_dir, spec);
+    if (sh_path_exists(direct)) return direct;
+
+    /* If spec looks like a bare package name (no slash and not ending in .shr), walk up looking for .shrimpl/packages/<spec>/ */
+    size_t slen = strlen(spec);
+    bool has_slash = (strchr(spec, '/') != NULL || strchr(spec, '\\') != NULL);
+    bool ends_shr = (slen > 4 && strcmp(spec + slen - 4, ".shr") == 0);
+    if (!has_slash && !ends_shr) {
+        char *cur = sh_realpath(base_dir && base_dir[0] ? base_dir : ".");
+        for (int depth = 0; depth < 16 && cur && cur[0]; depth++) {
+            ShStrBuf cand;
+            sh_sb_init(&cand);
+            sh_sb_printf(&cand, "%s/.shrimpl/packages/%s/%s.shr", cur, spec, spec);
+            if (sh_path_exists(cand.data)) {
+                free(direct);
+                free(cur);
+                return sh_sb_take(&cand);
+            }
+            sh_sb_clear(&cand);
+            sh_sb_printf(&cand, "%s/.shrimpl/packages/%s/main.shr", cur, spec);
+            if (sh_path_exists(cand.data)) {
+                free(direct);
+                free(cur);
+                return sh_sb_take(&cand);
+            }
+            sh_sb_free(&cand);
+
+            char *parent = dirname_of(cur);
+            if (strcmp(parent, cur) == 0) { free(parent); break; }
+            free(cur);
+            cur = parent;
+        }
+        free(cur);
+    }
+    return direct;
 }
 
 static int load_recursive(ShModuleGraph *g, const char *path,
@@ -140,7 +174,7 @@ static int load_recursive(ShModuleGraph *g, const char *path,
         for (size_t i = 0; i < ast->stmt_count; i++) {
             ShStmt *st = ast->stmts[i];
             if (st && st->kind == STMT_IMPORT) {
-                char *child_path = join_path(base_dir, st->as.import_decl.path);
+                char *child_path = resolve_import_path(base_dir, st->as.import_decl.path);
                 int child_id = load_recursive(g, child_path, overlays, overlay_count,
                                               diags, st->as.import_decl.path_span, true);
                 free(child_path);

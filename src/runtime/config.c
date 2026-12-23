@@ -2,8 +2,7 @@
 // Copyright (c) 2025-2026 Aisen D. Lopez-Ramos & BDT Apex Engineering
 
 #include "shrimpl/config.h"
-
-#include <sys/stat.h>
+#include "shrimpl/platform.h"
 
 void sh_config_init(ShConfig *cfg) {
     memset(cfg, 0, sizeof(*cfg));

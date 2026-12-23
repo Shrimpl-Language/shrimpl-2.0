@@ -6,24 +6,23 @@
 #include "shrimpl/compiler.h"
 #include "shrimpl/crypto.h"
 #include "shrimpl/http_client.h"
+#include "shrimpl/platform.h"
+#include "shrimpl/platform_net.h"
 #include "shrimpl/stdlib.h"
 #include "shrimpl/vm.h"
 
-#include <arpa/inet.h>
 #include <ctype.h>
 #include <errno.h>
-#include <netinet/in.h>
-#include <poll.h>
-#include <pthread.h>
 #include <signal.h>
-#include <strings.h>
-#include <sys/socket.h>
-#include <sys/time.h>
 #include <time.h>
-#include <unistd.h>
+
+#ifdef SHRIMPL_HAVE_TLS
+#include <openssl/err.h>
+#include <openssl/ssl.h>
+#endif
 
 #define SH_HTTP_WORKERS 16
-#define SH_HTTP_MAX_BODY (4u * 1024u * 1024u)
+#define SH_HTTP_DEFAULT_MAX_BODY (16u * 1024u * 1024u)
 #define SH_HTTP_QUEUE_CAP 256
 
 /* ---------- Sliding-Window Rate Limiter with Stale-Key Eviction ---------- */
@@ -35,7 +34,7 @@ typedef struct {
 } RateEntry;
 
 typedef struct {
-    pthread_mutex_t mu;
+    sh_mutex_t mu;
     RateEntry *entries;
     size_t count;
     size_t cap;
@@ -44,19 +43,19 @@ typedef struct {
 
 static void rl_init(RateLimiter *rl) {
     memset(rl, 0, sizeof(*rl));
-    pthread_mutex_init(&rl->mu, NULL);
+    sh_mutex_init(&rl->mu);
 }
 
 static void rl_free(RateLimiter *rl) {
     for (size_t i = 0; i < rl->count; i++) free(rl->entries[i].key);
     free(rl->entries);
-    pthread_mutex_destroy(&rl->mu);
+    sh_mutex_destroy(&rl->mu);
 }
 
 static bool rl_check(RateLimiter *rl, const char *key, uint32_t max_req, uint32_t window_sec) {
     if (max_req == 0 || window_sec == 0) return true;
     time_t now = time(NULL);
-    pthread_mutex_lock(&rl->mu);
+    sh_mutex_lock(&rl->mu);
 
     /* Periodic stale-key eviction */
     if (rl->count > 128 && now - rl->last_sweep > 30) {
@@ -77,15 +76,15 @@ static bool rl_check(RateLimiter *rl, const char *key, uint32_t max_req, uint32_
             if (now - rl->entries[i].window_start >= (time_t)window_sec) {
                 rl->entries[i].window_start = now;
                 rl->entries[i].count = 1;
-                pthread_mutex_unlock(&rl->mu);
+                sh_mutex_unlock(&rl->mu);
                 return true;
             }
             if (rl->entries[i].count >= max_req) {
-                pthread_mutex_unlock(&rl->mu);
+                sh_mutex_unlock(&rl->mu);
                 return false;
             }
             rl->entries[i].count++;
-            pthread_mutex_unlock(&rl->mu);
+            sh_mutex_unlock(&rl->mu);
             return true;
         }
     }
@@ -95,7 +94,7 @@ static bool rl_check(RateLimiter *rl, const char *key, uint32_t max_req, uint32_
     e.window_start = now;
     e.count = 1;
     SH_DA_PUSH(rl->entries, rl->count, rl->cap, e);
-    pthread_mutex_unlock(&rl->mu);
+    sh_mutex_unlock(&rl->mu);
     return true;
 }
 
@@ -177,14 +176,26 @@ static bool match_route_pattern(const char *pattern, const char *path,
 /* ---------- HTTP Server State ---------- */
 
 typedef struct {
-    int client_fd;
+    sh_socket_t client_fd;
     char client_ip[64];
 } ConnJob;
 
+typedef struct {
+    sh_socket_t fd;
+#ifdef SHRIMPL_HAVE_TLS
+    SSL *ssl;
+#else
+    void *ssl;
+#endif
+} HttpConn;
+
 struct ShHttpServer {
-    int listen_fd;
-    int wake_pipe[2];
+    sh_socket_t listen_fd;
     uint16_t port;
+    size_t max_body_bytes;
+#ifdef SHRIMPL_HAVE_TLS
+    SSL_CTX *tls_ctx;
+#endif
     const ShModuleGraph *graph;
     const uint8_t *shrb_buf;
     size_t shrb_len;
@@ -193,12 +204,12 @@ struct ShHttpServer {
     char *entry_source;
 
     volatile bool stop_flag;
-    pthread_t accept_thread;
-    pthread_t workers[SH_HTTP_WORKERS];
+    sh_thread_t accept_thread;
+    sh_thread_t workers[SH_HTTP_WORKERS];
 
-    pthread_mutex_t q_mu;
-    pthread_cond_t q_nonempty;
-    pthread_cond_t q_nonfull;
+    sh_mutex_t q_mu;
+    sh_cond_t q_nonempty;
+    sh_cond_t q_nonfull;
     ConnJob queue[SH_HTTP_QUEUE_CAP];
     size_t q_head;
     size_t q_count;
@@ -232,16 +243,42 @@ static const char *http_status_text(int code) {
     }
 }
 
-static void send_all_fd(int fd, const char *buf, size_t len) {
+static void conn_close(HttpConn *c) {
+#ifdef SHRIMPL_HAVE_TLS
+    if (c->ssl) {
+        SSL_shutdown(c->ssl);
+        SSL_free(c->ssl);
+        c->ssl = NULL;
+    }
+#endif
+    if (c->fd != SH_INVALID_SOCKET) {
+        sh_sock_close(c->fd);
+        c->fd = SH_INVALID_SOCKET;
+    }
+}
+
+static int conn_recv_some(HttpConn *c, void *buf, size_t cap) {
+#ifdef SHRIMPL_HAVE_TLS
+    if (c->ssl) return SSL_read(c->ssl, buf, (int)cap);
+#endif
+    return sh_sock_recv(c->fd, buf, cap);
+}
+
+static void send_all_conn(HttpConn *c, const char *buf, size_t len) {
     size_t sent = 0;
     while (sent < len) {
-        ssize_t n = send(fd, buf + sent, len - sent, 0);
+        int n;
+#ifdef SHRIMPL_HAVE_TLS
+        if (c->ssl) n = SSL_write(c->ssl, buf + sent, (int)(len - sent));
+        else
+#endif
+            n = sh_sock_send(c->fd, buf + sent, len - sent);
         if (n <= 0) break;
         sent += (size_t)n;
     }
 }
 
-static void send_http_raw(int fd, int status, const char *content_type,
+static void send_http_raw(HttpConn *c, int status, const char *content_type,
                           const ShObjMap *extra_headers,
                           const char *body, size_t body_len) {
     ShStrBuf resp;
@@ -258,17 +295,17 @@ static void send_http_raw(int fd, int status, const char *content_type,
     }
     sh_sb_append(&resp, "\r\n");
     if (body && body_len > 0) sh_sb_append_len(&resp, body, body_len);
-    send_all_fd(fd, resp.data, resp.len);
+    send_all_conn(c, resp.data, resp.len);
     sh_sb_free(&resp);
 }
 
-static void send_json_error(int fd, int status, const char *msg) {
+static void send_json_error(HttpConn *c, int status, const char *msg) {
     ShJson *e = sh_json_object();
     sh_json_object_set(e, "error", sh_json_string(msg ? msg : "error"));
     sh_json_object_set(e, "status", sh_json_int(status));
     char *s = sh_json_stringify(e);
     sh_json_free(e);
-    send_http_raw(fd, status, "application/json; charset=utf-8", NULL, s, strlen(s));
+    send_http_raw(c, status, "application/json; charset=utf-8", NULL, s, strlen(s));
     free(s);
 }
 
@@ -289,7 +326,67 @@ static void http_req_free(HttpReq *r) {
     free(r->body);
 }
 
-static bool read_http_request(int fd, HttpReq *req, bool *out_too_large) {
+bool sh_http_parse_request_headers(const char *data, size_t len, size_t max_body,
+                                   char *out_method, size_t mcap,
+                                   char *out_path, size_t pcap,
+                                   size_t *out_content_len, bool *out_too_large) {
+    if (out_too_large) *out_too_large = false;
+    if (out_content_len) *out_content_len = 0;
+    if (!data || len < 4) return false;
+    const char *hdr_end = NULL;
+    for (size_t i = 0; i + 3 < len; i++) {
+        if (data[i] == '\r' && data[i + 1] == '\n' && data[i + 2] == '\r' && data[i + 3] == '\n') {
+            hdr_end = data + i;
+            break;
+        }
+    }
+    if (!hdr_end) return false;
+    const char *line_end = NULL;
+    for (const char *p = data; p + 1 < hdr_end; p++) {
+        if (p[0] == '\r' && p[1] == '\n') { line_end = p; break; }
+    }
+    if (!line_end) line_end = hdr_end;
+    const char *sp1 = memchr(data, ' ', (size_t)(line_end - data));
+    if (!sp1 || sp1 == data) return false;
+    size_t mlen = (size_t)(sp1 - data);
+    if (out_method && mcap > 0) {
+        if (mlen >= mcap) mlen = mcap - 1;
+        memcpy(out_method, data, mlen);
+        out_method[mlen] = '\0';
+    }
+    const char *tstart = sp1 + 1;
+    const char *sp2 = memchr(tstart, ' ', (size_t)(line_end - tstart));
+    size_t tlen = sp2 ? (size_t)(sp2 - tstart) : (size_t)(line_end - tstart);
+    if (out_path && pcap > 0) {
+        if (tlen >= pcap) tlen = pcap - 1;
+        memcpy(out_path, tstart, tlen);
+        out_path[tlen] = '\0';
+    }
+    size_t cl = 0;
+    const char *line = line_end + 2;
+    while (line < hdr_end) {
+        const char *next = NULL;
+        for (const char *p = line; p <= hdr_end; p++) {
+            if (p[0] == '\r' && p[1] == '\n') { next = p; break; }
+        }
+        if (!next || next > hdr_end) break;
+        const char *col = memchr(line, ':', (size_t)(next - line));
+        if (col && (size_t)(col - line) == 14 && sh_strncasecmp(line, "content-length", 14) == 0) {
+            const char *vs = col + 1;
+            while (vs < next && (*vs == ' ' || *vs == '\t')) vs++;
+            cl = (size_t)strtoull(vs, NULL, 10);
+        }
+        line = next + 2;
+    }
+    if (out_content_len) *out_content_len = cl;
+    if (max_body > 0 && cl > max_body) {
+        if (out_too_large) *out_too_large = true;
+        return false;
+    }
+    return true;
+}
+
+static bool read_http_request(HttpConn *c, size_t max_body, HttpReq *req, bool *out_too_large) {
     memset(req, 0, sizeof(*req));
     *out_too_large = false;
     req->headers = sh_json_object();
@@ -300,7 +397,7 @@ static bool read_http_request(int fd, HttpReq *req, bool *out_too_large) {
     const char *hdr_end = NULL;
 
     while (!hdr_end) {
-        ssize_t n = recv(fd, buf, sizeof(buf), 0);
+        int n = conn_recv_some(c, buf, sizeof(buf));
         if (n <= 0) { sh_sb_free(&raw); return false; }
         sh_sb_append_len(&raw, buf, (size_t)n);
         hdr_end = strstr(raw.data, "\r\n\r\n");
@@ -359,7 +456,7 @@ static bool read_http_request(int fd, HttpReq *req, bool *out_too_large) {
         line = next + 2;
     }
 
-    if (content_len > SH_HTTP_MAX_BODY) {
+    if (content_len > max_body) {
         *out_too_large = true;
         sh_sb_free(&raw);
         return false;
@@ -373,7 +470,7 @@ static bool read_http_request(int fd, HttpReq *req, bool *out_too_large) {
         if (copy > 0) memcpy(req->body, raw.data + hdr_bytes, copy);
         size_t got = copy;
         while (got < content_len) {
-            ssize_t n = recv(fd, req->body + got, content_len - got, 0);
+            int n = conn_recv_some(c, req->body + got, content_len - got);
             if (n <= 0) break;
             got += (size_t)n;
         }
@@ -416,10 +513,10 @@ static ShObjMap *build_query_map(ShVM *vm, const char *q) {
 }
 
 static bool handle_ws_upgrade(ShHttpServer *srv, ShVM *vm, const ShCompiledProgram *prog,
-                              int fd, const HttpReq *req) {
+                              HttpConn *conn, const HttpReq *req) {
     const ShJson *upg = sh_json_object_get(req->headers, "upgrade");
     const ShJson *ws_key = sh_json_object_get(req->headers, "sec-websocket-key");
-    if (!upg || upg->kind != SH_JSON_STRING || strcasecmp(upg->as.str.data, "websocket") != 0 ||
+    if (!upg || upg->kind != SH_JSON_STRING || sh_strcasecmp(upg->as.str.data, "websocket") != 0 ||
         !ws_key || ws_key->kind != SH_JSON_STRING) {
         return false;
     }
@@ -444,11 +541,13 @@ static bool handle_ws_upgrade(ShHttpServer *srv, ShVM *vm, const ShCompiledProgr
                      "Sec-WebSocket-Accept: %s\r\n\r\n",
                      accept);
         free(accept);
-        send_all_fd(fd, hs.data, hs.len);
+        send_all_conn(conn, hs.data, hs.len);
         sh_sb_free(&hs);
 
-        /* Wrap fd in ShWsConn (takes ownership of fd; caller must not double-close) */
-        ShWsConn *wsc = sh_ws_wrap_server_fd(fd, NULL, NULL);
+        /* Wrap fd/ssl in ShWsConn (takes ownership; caller must not double-close) */
+        ShWsConn *wsc = sh_ws_wrap_server_fd(conn->fd, conn->ssl, NULL);
+        conn->fd = SH_INVALID_SOCKET;
+        conn->ssl = NULL;
         ShValue ws_handle = sh_stdlib_wrap_ws_handle(vm, wsc);
         sh_gc_push(vm, ws_handle);
 
@@ -492,33 +591,49 @@ static bool handle_ws_upgrade(ShHttpServer *srv, ShVM *vm, const ShCompiledProgr
 }
 
 static void handle_connection(ShHttpServer *srv, ShVM *vm, const ShCompiledProgram *prog,
-                              int fd, const char *client_ip) {
-    struct timeval tv = { .tv_sec = 10, .tv_usec = 0 };
-    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+                              sh_socket_t fd, const char *client_ip) {
+    sh_sock_set_timeout(fd, 10000);
+    HttpConn conn_val;
+    conn_val.fd = fd;
+    conn_val.ssl = NULL;
+    HttpConn *conn = &conn_val;
+
+#ifdef SHRIMPL_HAVE_TLS
+    if (srv->tls_ctx) {
+        SSL *ssl = SSL_new(srv->tls_ctx);
+        if (!ssl) { conn_close(conn); return; }
+        SSL_set_fd(ssl, (int)fd);
+        if (SSL_accept(ssl) <= 0) {
+            SSL_free(ssl);
+            conn_close(conn);
+            return;
+        }
+        conn->ssl = ssl;
+    }
+#endif
 
     HttpReq req;
     bool too_large = false;
-    if (!read_http_request(fd, &req, &too_large)) {
-        if (too_large) send_json_error(fd, 413, "Request body exceeds 4 MB limit");
+    if (!read_http_request(conn, srv->max_body_bytes, &req, &too_large)) {
+        if (too_large) send_json_error(conn, 413, "Request body exceeds configured max body limit");
         http_req_free(&req);
-        close(fd);
+        conn_close(conn);
         return;
     }
 
     /* Check WebSocket upgrade */
-    if (handle_ws_upgrade(srv, vm, prog, fd, &req)) {
+    if (handle_ws_upgrade(srv, vm, prog, conn, &req)) {
         http_req_free(&req);
-        /* fd closed by ShWsConn finalizer/sh_ws_close */
+        /* fd/ssl closed by ShWsConn finalizer/sh_ws_close */
         return;
     }
 
     /* Built-in routes */
     if (strcmp(req.method, "GET") == 0 && strcmp(req.path, "/health") == 0) {
         const char *ok = "{\"status\":\"ok\",\"version\":\"" SHRIMPL_VERSION "\"}";
-        send_http_raw(fd, 200, "application/json; charset=utf-8", NULL, ok, strlen(ok));
+        send_http_raw(conn, 200, "application/json; charset=utf-8", NULL, ok, strlen(ok));
         http_req_free(&req);
-        close(fd);
+        conn_close(conn);
         return;
     }
 
@@ -526,22 +641,22 @@ static void handle_connection(ShHttpServer *srv, ShVM *vm, const ShCompiledProgr
         ShJson *sc = sh_build_program_schema(vm, prog);
         char *s = sh_json_stringify(sc);
         sh_json_free(sc);
-        send_http_raw(fd, 200, "application/json; charset=utf-8", NULL, s, strlen(s));
+        send_http_raw(conn, 200, "application/json; charset=utf-8", NULL, s, strlen(s));
         free(s);
         http_req_free(&req);
-        close(fd);
+        conn_close(conn);
         return;
     }
 
     if (strcmp(req.method, "GET") == 0 && strcmp(req.path, "/__shrimpl/source") == 0) {
         if (srv->cfg && srv->cfg->env && strcmp(srv->cfg->env, "prod") == 0) {
-            send_json_error(fd, 403, "Source introspection is disabled in prod environment");
+            send_json_error(conn, 403, "Source introspection is disabled in prod environment");
         } else {
             const char *src = srv->entry_source ? srv->entry_source : "";
-            send_http_raw(fd, 200, "text/plain; charset=utf-8", NULL, src, strlen(src));
+            send_http_raw(conn, 200, "text/plain; charset=utf-8", NULL, src, strlen(src));
         }
         http_req_free(&req);
-        close(fd);
+        conn_close(conn);
         return;
     }
 
@@ -549,10 +664,10 @@ static void handle_connection(ShHttpServer *srv, ShVM *vm, const ShCompiledProgr
         char *perr = NULL;
         ShJson *rpc_req = req.body ? sh_json_parse(req.body, req.body_len, &perr) : NULL;
         if (!rpc_req) {
-            send_json_error(fd, 400, perr ? perr : "Invalid JSON-RPC payload");
+            send_json_error(conn, 400, perr ? perr : "Invalid JSON-RPC payload");
             free(perr);
             http_req_free(&req);
-            close(fd);
+            conn_close(conn);
             return;
         }
         ShJson *rpc_resp = sh_mcp_handle_jsonrpc(vm, rpc_req);
@@ -560,13 +675,13 @@ static void handle_connection(ShHttpServer *srv, ShVM *vm, const ShCompiledProgr
         if (rpc_resp) {
             char *s = sh_json_stringify(rpc_resp);
             sh_json_free(rpc_resp);
-            send_http_raw(fd, 200, "application/json; charset=utf-8", NULL, s, strlen(s));
+            send_http_raw(conn, 200, "application/json; charset=utf-8", NULL, s, strlen(s));
             free(s);
         } else {
-            send_http_raw(fd, 204, "application/json", NULL, "", 0);
+            send_http_raw(conn, 204, "application/json", NULL, "", 0);
         }
         http_req_free(&req);
-        close(fd);
+        conn_close(conn);
         return;
     }
 
@@ -575,7 +690,7 @@ static void handle_connection(ShHttpServer *srv, ShVM *vm, const ShCompiledProgr
     StrKV *path_params = NULL;
     size_t path_param_count = 0;
     for (size_t i = 0; i < prog->endpoint_count; i++) {
-        if (strcasecmp(prog->endpoints[i].method, req.method) != 0) continue;
+        if (sh_strcasecmp(prog->endpoints[i].method, req.method) != 0) continue;
         if (match_route_pattern(prog->endpoints[i].path, req.path, &path_params, &path_param_count)) {
             matched = &prog->endpoints[i];
             break;
@@ -585,16 +700,16 @@ static void handle_connection(ShHttpServer *srv, ShVM *vm, const ShCompiledProgr
     /* Serve API Studio at GET / if user did not define GET / */
     if (!matched && strcmp(req.method, "GET") == 0 && strcmp(req.path, "/") == 0) {
         const char *html = sh_studio_html();
-        send_http_raw(fd, 200, "text/html; charset=utf-8", NULL, html, strlen(html));
+        send_http_raw(conn, 200, "text/html; charset=utf-8", NULL, html, strlen(html));
         http_req_free(&req);
-        close(fd);
+        conn_close(conn);
         return;
     }
 
     if (!matched) {
-        send_json_error(fd, 404, "Endpoint not found");
+        send_json_error(conn, 404, "Endpoint not found");
         http_req_free(&req);
-        close(fd);
+        conn_close(conn);
         return;
     }
 
@@ -609,7 +724,7 @@ static void handle_connection(ShHttpServer *srv, ShVM *vm, const ShCompiledProgr
         bool allowed = rl_check(&srv->rl, rlkey.data, rmax, rwin);
         sh_sb_free(&rlkey);
         if (!allowed) {
-            send_json_error(fd, 429, "Rate limit exceeded");
+            send_json_error(conn, 429, "Rate limit exceeded");
             goto cleanup;
         }
     }
@@ -620,15 +735,15 @@ static void handle_connection(ShHttpServer *srv, ShVM *vm, const ShCompiledProgr
     if (need_auth) {
         const char *secret = (srv->cfg && srv->cfg->jwt_secret) ? srv->cfg->jwt_secret : NULL;
         const ShJson *ah = sh_json_object_get(req.headers, "authorization");
-        if (!secret || !ah || ah->kind != SH_JSON_STRING || strncasecmp(ah->as.str.data, "Bearer ", 7) != 0) {
-            send_json_error(fd, 401, "Missing or invalid Bearer token");
+        if (!secret || !ah || ah->kind != SH_JSON_STRING || sh_strncasecmp(ah->as.str.data, "Bearer ", 7) != 0) {
+            send_json_error(conn, 401, "Missing or invalid Bearer token");
             goto cleanup;
         }
         const char *tok = ah->as.str.data + 7;
         char *jerr = NULL;
         auth_claims = sh_jwt_verify_hs256(tok, secret, (int64_t)time(NULL), &jerr);
         if (!auth_claims) {
-            send_json_error(fd, 401, jerr ? jerr : "Unauthorized");
+            send_json_error(conn, 401, jerr ? jerr : "Unauthorized");
             free(jerr);
             goto cleanup;
         }
@@ -636,7 +751,7 @@ static void handle_connection(ShHttpServer *srv, ShVM *vm, const ShCompiledProgr
             const ShJson *rj = sh_json_object_get(auth_claims, "role");
             if (!rj || rj->kind != SH_JSON_STRING || strcmp(rj->as.str.data, matched->dec.auth_role) != 0) {
                 sh_json_free(auth_claims);
-                send_json_error(fd, 403, "Insufficient role permissions");
+                send_json_error(conn, 403, "Insufficient role permissions");
                 goto cleanup;
             }
         }
@@ -653,7 +768,7 @@ static void handle_connection(ShHttpServer *srv, ShVM *vm, const ShCompiledProgr
             body_json = sh_json_parse(req.body, req.body_len, &berr);
             if (!body_json) {
                 sh_json_free(auth_claims);
-                send_json_error(fd, 400, berr ? berr : "Malformed JSON body");
+                send_json_error(conn, 400, berr ? berr : "Malformed JSON body");
                 free(berr);
                 goto cleanup;
             }
@@ -670,7 +785,7 @@ static void handle_connection(ShHttpServer *srv, ShVM *vm, const ShCompiledProgr
                 sh_json_free(mschema);
                 sh_json_free(body_json);
                 sh_json_free(auth_claims);
-                send_json_error(fd, 400, verr ? verr : "Body failed model schema validation");
+                send_json_error(conn, 400, verr ? verr : "Body failed model schema validation");
                 free(verr);
                 goto cleanup;
             }
@@ -684,7 +799,7 @@ static void handle_connection(ShHttpServer *srv, ShVM *vm, const ShCompiledProgr
             if (!body_json || !sh_json_schema_validate(rschema, body_json, &verr)) {
                 sh_json_free(body_json);
                 sh_json_free(auth_claims);
-                send_json_error(fd, 400, verr ? verr : "Body failed JSON Schema validation");
+                send_json_error(conn, 400, verr ? verr : "Body failed JSON Schema validation");
                 free(verr);
                 goto cleanup;
             }
@@ -744,7 +859,7 @@ static void handle_connection(ShHttpServer *srv, ShVM *vm, const ShCompiledProgr
     sh_gc_pop(vm); /* cl */
 
     if (!ok) {
-        send_json_error(fd, 500, vm->error_msg ? vm->error_msg : "Handler runtime error");
+        send_json_error(conn, 500, vm->error_msg ? vm->error_msg : "Handler runtime error");
         vm->has_error = false;
         free(vm->error_msg);
         vm->error_msg = NULL;
@@ -752,22 +867,22 @@ static void handle_connection(ShHttpServer *srv, ShVM *vm, const ShCompiledProgr
         ShObjResponse *r = (ShObjResponse *)result.as.obj;
         if (sh_is_obj(r->body, OBJ_STRING)) {
             ShObjString *s = (ShObjString *)r->body.as.obj;
-            send_http_raw(fd, r->status, "text/plain; charset=utf-8", r->headers, s->data, s->len);
+            send_http_raw(conn, r->status, "text/plain; charset=utf-8", r->headers, s->data, s->len);
         } else {
             ShJson *j = sh_val_to_json(r->body);
             char *js = sh_json_stringify(j);
             sh_json_free(j);
-            send_http_raw(fd, r->status, "application/json; charset=utf-8", r->headers, js, strlen(js));
+            send_http_raw(conn, r->status, "application/json; charset=utf-8", r->headers, js, strlen(js));
             free(js);
         }
     } else if (sh_is_obj(result, OBJ_STRING)) {
         ShObjString *s = (ShObjString *)result.as.obj;
-        send_http_raw(fd, 200, "text/plain; charset=utf-8", NULL, s->data, s->len);
+        send_http_raw(conn, 200, "text/plain; charset=utf-8", NULL, s->data, s->len);
     } else {
         ShJson *j = sh_val_to_json(result);
         char *js = sh_json_stringify(j);
         sh_json_free(j);
-        send_http_raw(fd, 200, "application/json; charset=utf-8", NULL, js, strlen(js));
+        send_http_raw(conn, 200, "application/json; charset=utf-8", NULL, js, strlen(js));
         free(js);
     }
 
@@ -785,7 +900,7 @@ cleanup:
     for (size_t k = 0; k < path_param_count; k++) { free(path_params[k].key); free(path_params[k].val); }
     free(path_params);
     http_req_free(&req);
-    close(fd);
+    conn_close(conn);
 }
 
 /* ---------- Worker Thread & Accept Loop ---------- */
@@ -826,19 +941,19 @@ static void *http_worker_main(void *arg) {
     }
 
     for (;;) {
-        pthread_mutex_lock(&srv->q_mu);
+        sh_mutex_lock(&srv->q_mu);
         while (srv->q_count == 0 && !srv->stop_flag) {
-            pthread_cond_wait(&srv->q_nonempty, &srv->q_mu);
+            sh_cond_wait(&srv->q_nonempty, &srv->q_mu);
         }
         if (srv->q_count == 0 && srv->stop_flag) {
-            pthread_mutex_unlock(&srv->q_mu);
+            sh_mutex_unlock(&srv->q_mu);
             break;
         }
         ConnJob job = srv->queue[srv->q_head];
         srv->q_head = (srv->q_head + 1) % SH_HTTP_QUEUE_CAP;
         srv->q_count--;
-        pthread_cond_signal(&srv->q_nonfull);
-        pthread_mutex_unlock(&srv->q_mu);
+        sh_cond_signal(&srv->q_nonfull);
+        sh_mutex_unlock(&srv->q_mu);
 
         handle_connection(srv, &vm, &prog, job.client_fd, job.client_ip);
     }
@@ -851,25 +966,14 @@ static void *http_worker_main(void *arg) {
 static void *http_accept_main(void *arg) {
     ShHttpServer *srv = (ShHttpServer *)arg;
     while (!srv->stop_flag) {
-        struct pollfd pfds[2];
-        pfds[0].fd = srv->listen_fd;
-        pfds[0].events = POLLIN;
-        pfds[0].revents = 0;
-        pfds[1].fd = srv->wake_pipe[0];
-        pfds[1].events = POLLIN;
-        pfds[1].revents = 0;
-
-        int nfds = (srv->wake_pipe[0] >= 0) ? 2 : 1;
-        int pr = poll(pfds, (nfds_t)nfds, 100);
+        int pr = sh_sock_poll_read(srv->listen_fd, 100);
         if (srv->stop_flag) break;
         if (pr <= 0) continue;
-        if (nfds == 2 && (pfds[1].revents & POLLIN)) break;
-        if (!(pfds[0].revents & POLLIN)) continue;
 
         struct sockaddr_in caddr;
-        socklen_t clen = sizeof(caddr);
-        int cfd = accept(srv->listen_fd, (struct sockaddr *)&caddr, &clen);
-        if (cfd < 0) {
+        sh_socklen_t clen = (sh_socklen_t)sizeof(caddr);
+        sh_socket_t cfd = accept(srv->listen_fd, (struct sockaddr *)&caddr, &clen);
+        if (cfd == SH_INVALID_SOCKET) {
             if (srv->stop_flag) break;
             if (errno == EINTR) continue;
             break;
@@ -881,19 +985,19 @@ static void *http_accept_main(void *arg) {
             strcpy(job.client_ip, "unknown");
         }
 
-        pthread_mutex_lock(&srv->q_mu);
+        sh_mutex_lock(&srv->q_mu);
         while (srv->q_count == SH_HTTP_QUEUE_CAP && !srv->stop_flag) {
-            pthread_cond_wait(&srv->q_nonfull, &srv->q_mu);
+            sh_cond_wait(&srv->q_nonfull, &srv->q_mu);
         }
         if (srv->stop_flag) {
-            pthread_mutex_unlock(&srv->q_mu);
-            close(cfd);
+            sh_mutex_unlock(&srv->q_mu);
+            sh_sock_close(cfd);
             break;
         }
         srv->queue[(srv->q_head + srv->q_count) % SH_HTTP_QUEUE_CAP] = job;
         srv->q_count++;
-        pthread_cond_signal(&srv->q_nonempty);
-        pthread_mutex_unlock(&srv->q_mu);
+        sh_cond_signal(&srv->q_nonempty);
+        sh_mutex_unlock(&srv->q_mu);
     }
     return NULL;
 }
@@ -907,13 +1011,14 @@ static ShHttpServer *start_server_impl(const ShModuleGraph *graph,
                                        uint16_t port,
                                        const char *entry_source,
                                        char **out_err) {
-    int fd = socket(AF_INET, SOCK_STREAM, 0);
-    if (fd < 0) {
+    sh_net_init();
+    sh_socket_t fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd == SH_INVALID_SOCKET) {
         if (out_err) *out_err = sh_strdup("socket() failed");
         return NULL;
     }
     int opt = 1;
-    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, (const char *)&opt, sizeof(opt));
 
     struct sockaddr_in addr;
     memset(&addr, 0, sizeof(addr));
@@ -932,41 +1037,56 @@ static ShHttpServer *start_server_impl(const ShModuleGraph *graph,
                          host ? host : "127.0.0.1", (unsigned)port, strerror(errno));
             *out_err = sb.data;
         }
-        close(fd);
+        sh_sock_close(fd);
         return NULL;
     }
 
-    socklen_t alen = sizeof(addr);
+    sh_socklen_t alen = (sh_socklen_t)sizeof(addr);
     getsockname(fd, (struct sockaddr *)&addr, &alen);
 
     ShHttpServer *srv = sh_calloc(1, sizeof(ShHttpServer));
     srv->listen_fd = fd;
-    srv->wake_pipe[0] = -1;
-    srv->wake_pipe[1] = -1;
-    if (pipe(srv->wake_pipe) != 0) {
-        srv->wake_pipe[0] = -1;
-        srv->wake_pipe[1] = -1;
-    }
     srv->port = ntohs(addr.sin_port);
+    srv->max_body_bytes = SH_HTTP_DEFAULT_MAX_BODY;
+    const char *env_max_body = getenv("SHRIMPL_HTTP_MAX_BODY");
+    if (env_max_body && env_max_body[0]) {
+        size_t parsed = (size_t)strtoull(env_max_body, NULL, 10);
+        if (parsed >= 1024u) srv->max_body_bytes = parsed;
+    }
+
+#ifdef SHRIMPL_HAVE_TLS
+    const char *cert_path = (cfg && cfg->tls_cert && cfg->tls_cert[0]) ? cfg->tls_cert : getenv("SHRIMPL_TLS_CERT");
+    const char *key_path  = (cfg && cfg->tls_key  && cfg->tls_key[0])  ? cfg->tls_key  : getenv("SHRIMPL_TLS_KEY");
+    if (cert_path && cert_path[0] && key_path && key_path[0]) {
+        srv->tls_ctx = SSL_CTX_new(TLS_server_method());
+        if (!srv->tls_ctx ||
+            SSL_CTX_use_certificate_chain_file(srv->tls_ctx, cert_path) <= 0 ||
+            SSL_CTX_use_PrivateKey_file(srv->tls_ctx, key_path, SSL_FILETYPE_PEM) <= 0 ||
+            !SSL_CTX_check_private_key(srv->tls_ctx)) {
+            if (srv->tls_ctx) SSL_CTX_free(srv->tls_ctx);
+            sh_sock_close(fd);
+            free(srv);
+            if (out_err) *out_err = sh_strdup("Failed to initialize server TLS context (check SHRIMPL_TLS_CERT / SHRIMPL_TLS_KEY)");
+            return NULL;
+        }
+    }
+#endif
+
     srv->graph = graph;
     srv->shrb_buf = shrb_buf;
     srv->shrb_len = shrb_len;
     srv->cfg = cfg;
     srv->db = db;
     srv->entry_source = entry_source ? sh_strdup(entry_source) : NULL;
-    pthread_mutex_init(&srv->q_mu, NULL);
-    pthread_cond_init(&srv->q_nonempty, NULL);
-    pthread_cond_init(&srv->q_nonfull, NULL);
+    sh_mutex_init(&srv->q_mu);
+    sh_cond_init(&srv->q_nonempty);
+    sh_cond_init(&srv->q_nonfull);
     rl_init(&srv->rl);
 
-    pthread_attr_t attr;
-    pthread_attr_init(&attr);
-    pthread_attr_setstacksize(&attr, 2 * 1024 * 1024);
     for (int i = 0; i < SH_HTTP_WORKERS; i++) {
-        pthread_create(&srv->workers[i], &attr, http_worker_main, srv);
+        sh_thread_create(&srv->workers[i], http_worker_main, srv);
     }
-    pthread_create(&srv->accept_thread, &attr, http_accept_main, srv);
-    pthread_attr_destroy(&attr);
+    sh_thread_create(&srv->accept_thread, http_accept_main, srv);
     return srv;
 }
 
@@ -1000,8 +1120,7 @@ void sh_http_server_wait(ShHttpServer *srv) {
     signal(SIGINT, sig_handler);
     signal(SIGTERM, sig_handler);
     while (!srv->stop_flag && !g_sig_stop) {
-        struct timespec ts = {0, 50000000L};
-        nanosleep(&ts, NULL);
+        sh_sleep_ms(50);
     }
     sh_http_server_stop(srv);
 }
@@ -1009,36 +1128,32 @@ void sh_http_server_wait(ShHttpServer *srv) {
 void sh_http_server_stop(ShHttpServer *srv) {
     if (!srv) return;
     srv->stop_flag = true;
-    if (srv->wake_pipe[1] >= 0) {
-        char b = 1;
-        ssize_t ignored = write(srv->wake_pipe[1], &b, 1);
-        (void)ignored;
-    }
 
-    pthread_mutex_lock(&srv->q_mu);
-    pthread_cond_broadcast(&srv->q_nonempty);
-    pthread_cond_broadcast(&srv->q_nonfull);
-    pthread_mutex_unlock(&srv->q_mu);
+    sh_mutex_lock(&srv->q_mu);
+    sh_cond_broadcast(&srv->q_nonempty);
+    sh_cond_broadcast(&srv->q_nonfull);
+    sh_mutex_unlock(&srv->q_mu);
 
-    pthread_join(srv->accept_thread, NULL);
-    if (srv->listen_fd >= 0) { close(srv->listen_fd); srv->listen_fd = -1; }
-    if (srv->wake_pipe[0] >= 0) { close(srv->wake_pipe[0]); srv->wake_pipe[0] = -1; }
-    if (srv->wake_pipe[1] >= 0) { close(srv->wake_pipe[1]); srv->wake_pipe[1] = -1; }
+    sh_thread_join(srv->accept_thread);
+    if (srv->listen_fd != SH_INVALID_SOCKET) { sh_sock_close(srv->listen_fd); srv->listen_fd = SH_INVALID_SOCKET; }
 
     for (int i = 0; i < SH_HTTP_WORKERS; i++) {
-        pthread_join(srv->workers[i], NULL);
+        sh_thread_join(srv->workers[i]);
     }
 
     while (srv->q_count > 0) {
-        close(srv->queue[srv->q_head].client_fd);
+        sh_sock_close(srv->queue[srv->q_head].client_fd);
         srv->q_head = (srv->q_head + 1) % SH_HTTP_QUEUE_CAP;
         srv->q_count--;
     }
 
+#ifdef SHRIMPL_HAVE_TLS
+    if (srv->tls_ctx) { SSL_CTX_free(srv->tls_ctx); srv->tls_ctx = NULL; }
+#endif
     rl_free(&srv->rl);
-    pthread_cond_destroy(&srv->q_nonempty);
-    pthread_cond_destroy(&srv->q_nonfull);
-    pthread_mutex_destroy(&srv->q_mu);
+    sh_cond_destroy(&srv->q_nonempty);
+    sh_cond_destroy(&srv->q_nonfull);
+    sh_mutex_destroy(&srv->q_mu);
     free(srv->entry_source);
     free(srv);
 }

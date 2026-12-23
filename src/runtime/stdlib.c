@@ -7,15 +7,14 @@
 #include "shrimpl/crypto.h"
 #include "shrimpl/csv.h"
 #include "shrimpl/http_client.h"
+#include "shrimpl/platform.h"
+#include "shrimpl/platform_net.h"
+#include "shrimpl/tensor.h"
+#include "shrimpl/tokenizer.h"
 
 #include <ctype.h>
-#include <dirent.h>
 #include <math.h>
-#include <pthread.h>
-#include <sys/stat.h>
-#include <sys/time.h>
 #include <time.h>
-#include <unistd.h>
 
 static ShObjString *sh_str_take(ShVM *vm, char *s, size_t len) {
     ShObjString *r = sh_str_new(vm, s, len);
@@ -894,6 +893,16 @@ static bool crypto_sha256_fn(ShVM *vm, int argc, ShValue *argv, ShValue *out) {
     return true;
 }
 
+static bool crypto_keccak256_fn(ShVM *vm, int argc, ShValue *argv, ShValue *out) {
+    if (argc != 1) return sh_vm_runtime_error(vm, "arity", "crypto.keccak256(data) expects 1 arg");
+    const uint8_t *d; size_t len;
+    if (!extract_bytes_or_str(vm, argv[0], "crypto.keccak256", &d, &len)) return false;
+    char hex[65];
+    sh_keccak256_hex(d, len, hex);
+    *out = sh_val_obj(sh_str_new(vm, hex, 64));
+    return true;
+}
+
 static bool crypto_hmac_fn(ShVM *vm, int argc, ShValue *argv, ShValue *out) {
     if (argc != 2) return sh_vm_runtime_error(vm, "arity", "crypto.hmac_sha256(key, data) expects 2 args");
     const uint8_t *k, *d; size_t kl, dl;
@@ -1425,8 +1434,8 @@ static bool http_request_fn(ShVM *vm, int argc, ShValue *argv, ShValue *out) {
 /* ---------- Concurrency: channel() & spawn() with Isolated Worker VMs ---------- */
 
 typedef struct {
-    pthread_mutex_t mu;
-    pthread_cond_t cv;
+    sh_mutex_t mu;
+    sh_cond_t cv;
     ShValMsg **queue;
     size_t head, count, cap;
     bool closed;
@@ -1435,40 +1444,40 @@ typedef struct {
 
 static ShChannel *chan_new(void) {
     ShChannel *ch = sh_calloc(1, sizeof(ShChannel));
-    pthread_mutex_init(&ch->mu, NULL);
-    pthread_cond_init(&ch->cv, NULL);
+    sh_mutex_init(&ch->mu);
+    sh_cond_init(&ch->cv);
     ch->refcount = 1;
     return ch;
 }
 
 static ShChannel *chan_retain(ShChannel *ch) {
-    pthread_mutex_lock(&ch->mu);
+    sh_mutex_lock(&ch->mu);
     ch->refcount++;
-    pthread_mutex_unlock(&ch->mu);
+    sh_mutex_unlock(&ch->mu);
     return ch;
 }
 
 static void chan_release(void *p) {
     ShChannel *ch = (ShChannel *)p;
     if (!ch) return;
-    pthread_mutex_lock(&ch->mu);
+    sh_mutex_lock(&ch->mu);
     int rc = --ch->refcount;
-    pthread_mutex_unlock(&ch->mu);
+    sh_mutex_unlock(&ch->mu);
     if (rc <= 0) {
         for (size_t i = 0; i < ch->count; i++) {
             sh_val_msg_free(ch->queue[(ch->head + i) % ch->cap]);
         }
         free(ch->queue);
-        pthread_cond_destroy(&ch->cv);
-        pthread_mutex_destroy(&ch->mu);
+        sh_cond_destroy(&ch->cv);
+        sh_mutex_destroy(&ch->mu);
         free(ch);
     }
 }
 
 static bool chan_send(ShChannel *ch, ShValMsg *msg) {
-    pthread_mutex_lock(&ch->mu);
+    sh_mutex_lock(&ch->mu);
     if (ch->closed) {
-        pthread_mutex_unlock(&ch->mu);
+        sh_mutex_unlock(&ch->mu);
         sh_val_msg_free(msg);
         return false;
     }
@@ -1483,43 +1492,43 @@ static bool chan_send(ShChannel *ch, ShValMsg *msg) {
     }
     ch->queue[(ch->head + ch->count) % ch->cap] = msg;
     ch->count++;
-    pthread_cond_signal(&ch->cv);
-    pthread_mutex_unlock(&ch->mu);
+    sh_cond_signal(&ch->cv);
+    sh_mutex_unlock(&ch->mu);
     return true;
 }
 
 static bool chan_recv(ShChannel *ch, bool blocking, ShValMsg **out_msg) {
-    pthread_mutex_lock(&ch->mu);
+    sh_mutex_lock(&ch->mu);
     while (ch->count == 0 && !ch->closed) {
         if (!blocking) {
-            pthread_mutex_unlock(&ch->mu);
+            sh_mutex_unlock(&ch->mu);
             *out_msg = NULL;
             return false;
         }
-        pthread_cond_wait(&ch->cv, &ch->mu);
+        sh_cond_wait(&ch->cv, &ch->mu);
     }
     if (ch->count > 0) {
         *out_msg = ch->queue[ch->head];
         ch->head = (ch->head + 1) % ch->cap;
         ch->count--;
-        pthread_mutex_unlock(&ch->mu);
+        sh_mutex_unlock(&ch->mu);
         return true;
     }
-    pthread_mutex_unlock(&ch->mu);
+    sh_mutex_unlock(&ch->mu);
     *out_msg = NULL;
     return false;
 }
 
 static void chan_close(ShChannel *ch) {
-    pthread_mutex_lock(&ch->mu);
+    sh_mutex_lock(&ch->mu);
     ch->closed = true;
-    pthread_cond_broadcast(&ch->cv);
-    pthread_mutex_unlock(&ch->mu);
+    sh_cond_broadcast(&ch->cv);
+    sh_mutex_unlock(&ch->mu);
 }
 
-/* Task handle for `spawn(fn, args...)` running an isolated VM on a POSIX thread */
+/* Task handle for `spawn(fn, args...)` running an isolated VM on a worker thread */
 typedef struct {
-    pthread_t tid;
+    sh_thread_t tid;
     bool joined;
     char *fn_name;
     const ShModuleGraph *graph;
@@ -1607,7 +1616,7 @@ static void task_release(void *p) {
     ShSpawnTask *t = (ShSpawnTask *)p;
     if (!t) return;
     if (!t->joined) {
-        pthread_join(t->tid, NULL);
+        sh_thread_join(t->tid);
         t->joined = true;
     }
     free(t->fn_name);
@@ -1659,12 +1668,7 @@ static bool nat_spawn(ShVM *vm, int argc, ShValue *argv, ShValue *out) {
         }
     }
 
-    pthread_attr_t attr;
-    pthread_attr_init(&attr);
-    pthread_attr_setstacksize(&attr, 2 * 1024 * 1024);
-    int rc = pthread_create(&t->tid, &attr, spawn_worker_thread, t);
-    pthread_attr_destroy(&attr);
-    if (rc != 0) {
+    if (!sh_thread_create(&t->tid, spawn_worker_thread, t)) {
         t->joined = true;
         task_release(t);
         return sh_vm_runtime_error(vm, "concurrency", "Failed to spawn worker thread");
@@ -1714,7 +1718,7 @@ static bool h_task_join(ShVM *vm, int argc, ShValue *argv, ShValue *out) {
     if (argc != 1 || !sh_is_obj(argv[0], OBJ_HANDLE)) return sh_vm_runtime_error(vm, "type", "task.join() expects 0 args");
     ShSpawnTask *t = (ShSpawnTask *)((ShObjHandle *)argv[0].as.obj)->ptr;
     if (!t->joined) {
-        pthread_join(t->tid, NULL);
+        sh_thread_join(t->tid);
         t->joined = true;
     }
     if (t->error) return sh_vm_runtime_error(vm, "concurrency", "Spawned task failed: %s", t->error);
@@ -1851,6 +1855,10 @@ static bool stdlib_resolve_handle_method(ShVM *vm, ShObjHandle *h, const char *p
             else if (strcmp(prop, "port") == 0) fn = h_tcpl_port;
             else if (strcmp(prop, "close") == 0) fn = h_tcpl_close;
             break;
+        case HANDLE_OPTIMIZER:
+            return sh_optim_resolve_method(vm, h, prop, out);
+        case HANDLE_TOKENIZER:
+            return sh_tokenizer_resolve_method(vm, h, prop, out);
         default:
             break;
     }
@@ -2412,20 +2420,13 @@ static bool time_now_fn(ShVM *vm, int argc, ShValue *argv, ShValue *out) {
 }
 static bool time_now_ms_fn(ShVM *vm, int argc, ShValue *argv, ShValue *out) {
     (void)vm; (void)argc; (void)argv;
-    struct timeval tv; gettimeofday(&tv, NULL);
-    *out = sh_val_int((int64_t)tv.tv_sec * 1000 + tv.tv_usec / 1000);
+    *out = sh_val_int(sh_now_ms());
     return true;
 }
 static bool time_sleep_fn(ShVM *vm, int argc, ShValue *argv, ShValue *out) {
     if (argc != 1) return sh_vm_runtime_error(vm, "arity", "time.sleep(ms) expects 1 arg");
     double ms; if (!to_double_arg(vm, argv[0], "time.sleep", &ms)) return false;
-    if (ms > 0) {
-        struct timespec ts;
-        ts.tv_sec = (time_t)(ms / 1000.0);
-        ts.tv_nsec = (long)((ms - (double)ts.tv_sec * 1000.0) * 1000000.0);
-        if (ts.tv_nsec < 0) ts.tv_nsec = 0;
-        nanosleep(&ts, NULL);
-    }
+    if (ms > 0) sh_sleep_ms((uint64_t)ms);
     *out = sh_val_none();
     return true;
 }
@@ -2450,29 +2451,29 @@ static bool fs_write_fn(ShVM *vm, int argc, ShValue *argv, ShValue *out) {
 static bool fs_exists_fn(ShVM *vm, int argc, ShValue *argv, ShValue *out) {
     if (argc != 1) return sh_vm_runtime_error(vm, "arity", "fs.exists(path) expects 1 arg");
     const char *p; if (!require_str(vm, argv[0], "fs.exists", &p, NULL)) return false;
-    struct stat st;
-    *out = sh_val_bool(stat(p, &st) == 0);
+    *out = sh_val_bool(sh_path_exists(p));
     return true;
 }
 static bool fs_delete_fn(ShVM *vm, int argc, ShValue *argv, ShValue *out) {
     if (argc != 1) return sh_vm_runtime_error(vm, "arity", "fs.delete(path) expects 1 arg");
     const char *p; if (!require_str(vm, argv[0], "fs.delete", &p, NULL)) return false;
-    *out = sh_val_bool(unlink(p) == 0);
+    *out = sh_val_bool(sh_remove_file(p));
     return true;
 }
 static bool fs_list_dir_fn(ShVM *vm, int argc, ShValue *argv, ShValue *out) {
     const char *p = ".";
     if (argc == 1 && !require_str(vm, argv[0], "fs.list_dir", &p, NULL)) return false;
-    DIR *d = opendir(p);
-    if (!d) return sh_vm_runtime_error(vm, "io", "Cannot open directory '%s'", p);
+    char **entries = NULL;
+    size_t count = 0;
+    if (!sh_list_dir_entries(p, &entries, &count))
+        return sh_vm_runtime_error(vm, "io", "Cannot open directory '%s'", p);
     ShObjList *l = sh_list_new(vm);
     sh_gc_push(vm, sh_val_obj(l));
-    struct dirent *ent;
-    while ((ent = readdir(d)) != NULL) {
-        if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
-        sh_list_push(l, sh_val_obj(sh_str_cstr(vm, ent->d_name)));
+    for (size_t i = 0; i < count; i++) {
+        sh_list_push(l, sh_val_obj(sh_str_cstr(vm, entries[i])));
+        free(entries[i]);
     }
-    closedir(d);
+    free(entries);
     sh_gc_pop(vm);
     *out = sh_val_obj(l);
     return true;
@@ -2695,6 +2696,7 @@ void sh_stdlib_register(ShVM *vm, const ShConfig *cfg, ShDb *db) {
     /* crypto.* */
     ShObjMap *crypto_m = add_namespace(vm, "crypto");
     sh_vm_module_add_native(vm, crypto_m, "sha256", crypto_sha256_fn, true);
+    sh_vm_module_add_native(vm, crypto_m, "keccak256", crypto_keccak256_fn, true);
     sh_vm_module_add_native(vm, crypto_m, "hmac_sha256", crypto_hmac_fn, true);
     sh_vm_module_add_native(vm, crypto_m, "hex_encode", bytes_to_hex, true);
     sh_vm_module_add_native(vm, crypto_m, "hex_decode", bytes_from_hex, true);
@@ -2791,6 +2793,9 @@ void sh_stdlib_register(ShVM *vm, const ShConfig *cfg, ShDb *db) {
     ShObjMap *cfg_m = add_namespace(vm, "config");
     sh_vm_module_add_native(vm, cfg_m, "get", config_get_fn, false);
     sh_vm_module_add_native(vm, cfg_m, "env", config_env_fn, false);
+
+    sh_tensor_register_stdlib(vm);
+    sh_tokenizer_register_stdlib(vm);
 
     vm->gc_disabled = prev_gc;
 }

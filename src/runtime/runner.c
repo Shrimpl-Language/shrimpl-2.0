@@ -55,8 +55,9 @@ int sh_cmd_check(const char *file, bool as_json) {
     return ok ? 0 : 1;
 }
 
-static int run_shrb_bytes(const uint8_t *shrb, size_t shrb_len, const char *base_dir,
-                          int script_argc, const char *const *script_argv) {
+static int run_shrb_bytes_ex(const uint8_t *shrb, size_t shrb_len, const char *base_dir,
+                             const ShAotOverride *overrides, size_t override_count,
+                             int script_argc, const char *const *script_argv) {
     ShConfig cfg;
     sh_config_load(&cfg, base_dir);
     char *db_err = NULL;
@@ -75,6 +76,15 @@ static int run_shrb_bytes(const uint8_t *shrb, size_t shrb_len, const char *base
     vm.cli_argc = script_argc;
     vm.cli_argv = script_argv;
     sh_stdlib_register(&vm, &cfg, db);
+
+    if (overrides && override_count > 0) {
+        vm.gc_disabled = true;
+        vm.aot_overrides = sh_map_new(&vm);
+        for (size_t i = 0; i < override_count; i++) {
+            sh_vm_module_add_native(&vm, vm.aot_overrides, overrides[i].name, overrides[i].fn, false);
+        }
+        vm.gc_disabled = false;
+    }
 
     ShCompiledProgram prog;
     char *berr = NULL;
@@ -135,8 +145,14 @@ static int run_shrb_bytes(const uint8_t *shrb, size_t shrb_len, const char *base
     return 0;
 }
 
-int sh_run_embedded_payload(const uint8_t *payload, size_t payload_len, bool is_sealed,
-                            int argc, const char *const *argv) {
+static int run_shrb_bytes(const uint8_t *shrb, size_t shrb_len, const char *base_dir,
+                          int script_argc, const char *const *script_argv) {
+    return run_shrb_bytes_ex(shrb, shrb_len, base_dir, NULL, 0, script_argc, script_argv);
+}
+
+int sh_run_embedded_payload_with_aot(const uint8_t *payload, size_t payload_len, bool is_sealed,
+                                     const ShAotOverride *overrides, size_t override_count,
+                                     int argc, const char *const *argv) {
     const char *key = getenv("SHRIMPL_KEY");
     const char *verify_pub = getenv("SHRIMPL_VERIFY_PUB");
     const char *pass_args[256];
@@ -171,12 +187,17 @@ int sh_run_embedded_payload(const uint8_t *payload, size_t payload_len, bool is_
             free(err);
             return 1;
         }
-        int rc = run_shrb_bytes(shrb, shrb_len, ".", pass_argc, pass_args);
+        int rc = run_shrb_bytes_ex(shrb, shrb_len, ".", overrides, override_count, pass_argc, pass_args);
         free(shrb);
         return rc;
     }
 
-    return run_shrb_bytes(payload, payload_len, ".", pass_argc, pass_args);
+    return run_shrb_bytes_ex(payload, payload_len, ".", overrides, override_count, pass_argc, pass_args);
+}
+
+int sh_run_embedded_payload(const uint8_t *payload, size_t payload_len, bool is_sealed,
+                            int argc, const char *const *argv) {
+    return sh_run_embedded_payload_with_aot(payload, payload_len, is_sealed, NULL, 0, argc, argv);
 }
 
 int sh_cmd_run_ex(const char *file, const char *key_opt, const char *verify_pub_opt,

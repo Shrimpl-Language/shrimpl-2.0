@@ -9,15 +9,16 @@
 #include "shrimpl/module.h"
 #include "shrimpl/value.h"
 
-#define SH_STACK_MAX 8192
-#define SH_MAX_FRAMES 256
-#define SH_MAX_TRY_HANDLERS 64
-#define SH_MAX_TEMP_ROOTS 512
+#define SH_STACK_INIT_CAP 1024
+#define SH_FRAMES_INIT_CAP 64
+#define SH_DEFAULT_MAX_FRAMES 8192
+#define SH_HANDLERS_INIT_CAP 16
+#define SH_TEMP_ROOTS_INIT_CAP 128
 
 typedef struct {
     ShObjClosure *closure;
     const uint8_t *ip;
-    ShValue *slots;
+    size_t slot_base;
     /* Contract execution context for this frame */
     ShObjContractInst *contract_inst;
     bool contract_is_action;
@@ -38,24 +39,29 @@ typedef struct {
     const uint8_t *finally_ip;
 } ShTryHandler;
 
-/* Forward declaration for DB handle attached to VM */
+/* Forward declaration for DB handle & optional DAP debug hook attached to VM */
 #ifndef SH_DB_TYPEDEF
 #define SH_DB_TYPEDEF
 typedef struct ShDb ShDb;
 #endif
+typedef struct ShDebugHook ShDebugHook;
 
 struct ShVM {
-    /* Value stack */
-    ShValue stack[SH_STACK_MAX];
+    /* Dynamically growable value stack */
+    ShValue *stack;
     ShValue *stack_top;
+    size_t stack_cap;
 
-    /* Call frames */
-    ShCallFrame frames[SH_MAX_FRAMES];
+    /* Dynamically growable call frames */
+    ShCallFrame *frames;
     int frame_count;
+    int frame_cap;
+    int max_frames;
 
-    /* Try/catch handlers */
-    ShTryHandler handlers[SH_MAX_TRY_HANDLERS];
+    /* Dynamically growable try/catch handlers */
+    ShTryHandler *handlers;
     int handler_count;
+    int handler_cap;
 
     /* Open upvalues */
     ShObjUpvalue *open_upvalues;
@@ -76,6 +82,7 @@ struct ShVM {
     /* Execution safety & smart contract determinism */
     bool deterministic;
     bool readonly_view;
+    bool no_grad_mode;
     uint64_t max_steps;     /* 0 = unlimited */
     uint64_t step_count;
     uint64_t gas_limit;     /* active contract gas limit */
@@ -86,8 +93,9 @@ struct ShVM {
     size_t bytes_allocated;
     size_t next_gc;
     bool gc_disabled;
-    ShValue temp_roots[SH_MAX_TEMP_ROOTS];
+    ShValue *temp_roots;
     int temp_root_count;
+    int temp_root_cap;
 
     /* Optional source, bytecode & runtime references (non-owning) */
     const ShModuleGraph *graph;
@@ -103,8 +111,15 @@ struct ShVM {
     int cli_argc;
     const char *const *cli_argv;
 
-    /* Optional runtime handle method resolver (registered by stdlib) */
+    /* Optional runtime handle/tensor method resolvers (registered by stdlib) */
     bool (*handle_method_resolver)(struct ShVM *vm, ShObjHandle *h, const char *prop, ShValue *out);
+    bool (*tensor_prop_resolver)(struct ShVM *vm, ShValue receiver, const char *prop, ShValue *out);
+
+    /* Optional DAP debugger hook (NULL = zero overhead) */
+    ShDebugHook *debug;
+
+    /* Optional AOT-compiled native function overrides (NULL = zero overhead) */
+    ShObjMap *aot_overrides;
 };
 
 void sh_vm_init(ShVM *vm);

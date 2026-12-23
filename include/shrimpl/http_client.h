@@ -7,6 +7,7 @@
 #include "shrimpl/common.h"
 #include "shrimpl/config.h"
 #include "shrimpl/json.h"
+#include "shrimpl/platform_net.h"
 
 typedef struct {
     int status;
@@ -28,7 +29,7 @@ bool sh_http_request(const char *method, const char *url,
 typedef struct ShWsConn ShWsConn;
 
 ShWsConn *sh_ws_connect(const char *url, const ShJson *headers_obj, int timeout_ms, char **out_err);
-ShWsConn *sh_ws_wrap_server_fd(int fd, void *ssl_ptr, void *ssl_ctx_ptr);
+ShWsConn *sh_ws_wrap_server_fd(sh_socket_t fd, void *ssl_ptr, void *ssl_ctx_ptr);
 bool sh_ws_send(ShWsConn *ws, const char *data, size_t len, bool is_binary, char **out_err);
 /* Returns true if frame read (sets *out_closed=true on clean close). */
 bool sh_ws_recv(ShWsConn *ws, char **out_data, size_t *out_len, bool *out_closed, char **out_err);

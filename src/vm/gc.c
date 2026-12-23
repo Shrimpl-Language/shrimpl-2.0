@@ -17,9 +17,12 @@ ShObj *sh_gc_alloc(ShVM *vm, size_t size, ShObjKind kind) {
 }
 
 void sh_gc_push(ShVM *vm, ShValue v) {
-    if (vm->temp_root_count < SH_MAX_TEMP_ROOTS) {
-        vm->temp_roots[vm->temp_root_count++] = v;
+    if (vm->temp_root_count >= vm->temp_root_cap) {
+        int ncap = vm->temp_root_cap ? vm->temp_root_cap * 2 : SH_TEMP_ROOTS_INIT_CAP;
+        vm->temp_roots = sh_realloc(vm->temp_roots, (size_t)ncap * sizeof(ShValue));
+        vm->temp_root_cap = ncap;
     }
+    vm->temp_roots[vm->temp_root_count++] = v;
 }
 
 ShValue sh_gc_pop(ShVM *vm) {
@@ -52,8 +55,21 @@ static void mark_obj(ShObj *obj) {
         case OBJ_NATIVE:
         case OBJ_MODEL:
         case OBJ_ENUM_VAL:
-        case OBJ_HANDLE:
             break;
+        case OBJ_HANDLE: {
+            ShObjHandle *h = (ShObjHandle *)obj;
+            mark_val(h->kept_ref);
+            break;
+        }
+        case OBJ_TENSOR: {
+            ShObjTensor *t = (ShObjTensor *)obj;
+            if (t->grad) mark_obj((ShObj *)t->grad);
+            if (t->aux_tensor) mark_obj((ShObj *)t->aux_tensor);
+            for (int i = 0; i < t->parent_count; i++) {
+                if (t->parents[i]) mark_obj((ShObj *)t->parents[i]);
+            }
+            break;
+        }
         case OBJ_LIST: {
             ShObjList *l = (ShObjList *)obj;
             for (size_t i = 0; i < l->count; i++) mark_val(l->items[i]);
@@ -290,6 +306,13 @@ static void free_obj(ShObj *obj) {
             }
             break;
         }
+        case OBJ_TENSOR: {
+            ShObjTensor *t = (ShObjTensor *)obj;
+            free(t->data);
+            free(t->parents);
+            free(t->aux_idx);
+            break;
+        }
     }
     free(obj);
 }
@@ -316,6 +339,7 @@ void sh_gc_collect(ShVM *vm) {
     mark_map(vm->prompts);
     mark_map(vm->plugins);
     mark_map(vm->event_hooks);
+    mark_map(vm->aot_overrides);
     mark_val(vm->error_val);
 
     /* Mark compiled program functions/models if attached */

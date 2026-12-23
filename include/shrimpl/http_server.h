@@ -40,4 +40,10 @@ void sh_http_server_stop(ShHttpServer *srv);
 /* Built-in API Studio HTML (from studio_html.c). */
 const char *sh_studio_html(void);
 
+/* Parse raw HTTP request header bytes (used by server & fuzz harness). */
+bool sh_http_parse_request_headers(const char *data, size_t len, size_t max_body,
+                                   char *out_method, size_t mcap,
+                                   char *out_path, size_t pcap,
+                                   size_t *out_content_len, bool *out_too_large);
+
 #endif /* SHRIMPL_HTTP_SERVER_H */

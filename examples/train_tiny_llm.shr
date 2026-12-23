@@ -1,0 +1,75 @@
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+# Copyright (c) 2025-2026 Aisen D. Lopez-Ramos & BDT Apex Engineering
+
+# Shrimpl 2.0 — Real Tiny Causal LLM Trainer (BPE + RoPE + Causal Attention + RMSNorm + SwiGLU + AdamW)
+
+func run_tiny_llm_training() -> map:
+  tensor.manual_seed(1337)
+  let text = "shrimpl sovereign c11 trains tiny language models fast! shrimpl sovereign c11 trains tiny language models fast! "
+  let tok = tokenizer.train_bpe(text, 272)
+  let ids = tok.encode("shrimpl sovereign c11 trains tiny language models fast!")
+  let vocab = tok.vocab_size()
+  let d_model = 16
+  let d_ff = 32
+
+  let inp = []
+  let tgt = []
+  let seq_len = len(ids) - 1
+  for i in range(seq_len):
+    inp = list.push(inp, ids[i])
+    tgt = list.push(tgt, ids[i + 1])
+
+  let w_emb = tensor.randn([vocab, d_model], 0.1, true)
+  let w_q = tensor.randn([d_model, d_model], 0.15, true)
+  let w_k = tensor.randn([d_model, d_model], 0.15, true)
+  let w_v = tensor.randn([d_model, d_model], 0.15, true)
+  let w_o = tensor.randn([d_model, d_model], 0.15, true)
+  let ln1 = tensor.ones([d_model], true)
+  let ln2 = tensor.ones([d_model], true)
+  let w_gate = tensor.randn([d_ff, d_model], 0.15, true)
+  let w_up = tensor.randn([d_ff, d_model], 0.15, true)
+  let w_down = tensor.randn([d_model, d_ff], 0.15, true)
+  let w_head = tensor.randn([vocab, d_model], 0.1, true)
+
+  let params = [w_emb, w_q, w_k, w_v, w_o, ln1, ln2, w_gate, w_up, w_down, w_head]
+  let opt = optim.adamw(params, { lr: 0.03, weight_decay: 0.01 })
+
+  let first_loss = 0.0
+  let final_loss = 0.0
+  let total_steps = 40
+
+  for step in range(total_steps):
+    let lr = optim.cosine_lr(step, 5, total_steps, 0.03, 0.003)
+    opt.set_lr(lr)
+    opt.zero_grad()
+
+    let x = nn.embedding(w_emb, inp)
+    let h1 = nn.rmsnorm(x, ln1, 0.00001)
+    let q = nn.rope(nn.linear(h1, w_q), 10000.0)
+    let k = nn.rope(nn.linear(h1, w_k), 10000.0)
+    let v = nn.linear(h1, w_v)
+    let attn = nn.attention(q, k, v, true)
+    let x2 = tensor.add(x, nn.linear(attn, w_o))
+
+    let h2 = nn.rmsnorm(x2, ln2, 0.00001)
+    let swiglu = tensor.mul(nn.silu(nn.linear(h2, w_gate)), nn.linear(h2, w_up))
+    let x3 = tensor.add(x2, nn.linear(swiglu, w_down))
+
+    let logits = nn.linear(x3, w_head)
+    let loss = nn.cross_entropy(logits, tgt)
+    let lv = loss.item()
+    if step == 0:
+      first_loss = lv
+    final_loss = lv
+    loss.backward()
+    optim.clip_grad_norm(params, 1.0)
+    opt.step()
+
+  return { vocab: vocab, seq_len: seq_len, first_loss: first_loss, final_loss: final_loss }
+
+let res = run_tiny_llm_training()
+print("Tiny LLM (RoPE+RMSNorm+SwiGLU+BPE): vocab={res.vocab} seq={res.seq_len} loss {res.first_loss} -> {res.final_loss}")
+
+test "tiny causal LLM loss drops cleanly":
+  let r = run_tiny_llm_training()
+  assert r.final_loss < r.first_loss * 0.35, "Expected LLM training loss to drop significantly"

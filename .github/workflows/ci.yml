@@ -27,11 +27,17 @@ jobs:
       - name: Run ASan + UBSan suite
         run: make test-san
 
-      - name: Build ASan LSP & run LSP + MCP protocol suites
+      - name: Run ASan + UBSan fuzz smoke suite
+        run: make fuzz-smoke
+
+      - name: Build ASan LSP & run LSP, MCP, DAP, Package Manager, and AOT suites
         run: |
           make bin/shrimpl-lsp-san
           python3 tests/test_lsp.py
           python3 tests/test_mcp.py
+          python3 tests/test_dap.py
+          python3 tests/test_pkg.py
+          python3 tests/test_aot.py
 
       - name: Check, format-verify, and test all examples & conformance suites
         run: |
@@ -40,6 +46,8 @@ jobs:
             ./bin/shrimpl fmt --check "$f"
           done
           ./bin/shrimpl test examples/*.shr tests/conformance/*.shr
+          ./bin/shrimpl run examples/train_tiny_llm.shr
+          ./bin/shrimpl run examples/train_tiny_jepa.shr
 
       - name: Verify libc-only LSP linkage (macOS)
         if: runner.os == 'macOS'
@@ -60,13 +68,13 @@ jobs:
         run: |
           mkdir -p bin
           gcc -std=c11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -Iinclude \
-            -D_POSIX_C_SOURCE=200809L -D_XOPEN_SOURCE=700 -D_DEFAULT_SOURCE -DSHRIMPL_HAVE_TLS=1 -static \
-            src/core/common.c src/core/diag.c src/core/json.c src/core/crypto.c src/core/csv.c src/core/crypto_tls.c \
+            -D_POSIX_C_SOURCE=200809L -D_XOPEN_SOURCE=700 -D_DEFAULT_SOURCE -DSHRIMPL_HAVE_TLS=1 -DSHRIMPL_STATIC -static \
+            src/core/common.c src/core/platform.c src/core/diag.c src/core/json.c src/core/crypto.c src/core/csv.c src/core/crypto_tls.c \
             src/frontend/*.c src/vm/*.c src/runtime/*.c src/cli/*.c \
             -o bin/shrimpl-linux-x64 -lsqlite3 -lssl -lcrypto -lz -lpthread -lm
           gcc -std=c11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -Iinclude \
             -D_POSIX_C_SOURCE=200809L -D_XOPEN_SOURCE=700 -D_DEFAULT_SOURCE -static \
-            src/core/common.c src/core/diag.c src/core/json.c src/core/crypto.c src/core/csv.c \
+            src/core/common.c src/core/platform.c src/core/diag.c src/core/json.c src/core/crypto.c src/core/csv.c \
             src/frontend/*.c src/lsp/*.c \
             -o bin/shrimpl-lsp-linux-x64 -lm
           strip bin/shrimpl-linux-x64 bin/shrimpl-lsp-linux-x64
@@ -86,3 +94,55 @@ jobs:
           path: |
             bin/shrimpl-linux-x64
             bin/shrimpl-lsp-linux-x64
+
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-sqlite3
+            mingw-w64-x86_64-openssl
+            mingw-w64-x86_64-make
+
+      - name: Build Windows x86_64 binaries (MinGW64 + SQLite + OpenSSL + Winsock2)
+        run: |
+          mkdir -p bin
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -D__USE_MINGW_ANSI_STDIO=1 -Iinclude \
+            -DSHRIMPL_HAVE_TLS=1 \
+            src/core/common.c src/core/platform.c src/core/diag.c src/core/json.c src/core/crypto.c src/core/csv.c src/core/crypto_tls.c \
+            src/frontend/*.c src/vm/*.c src/runtime/*.c src/cli/*.c \
+            -o bin/shrimpl.exe -lsqlite3 -lssl -lcrypto -lws2_32 -lm
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -D__USE_MINGW_ANSI_STDIO=1 -Iinclude \
+            src/core/common.c src/core/platform.c src/core/diag.c src/core/json.c src/core/crypto.c src/core/csv.c \
+            src/frontend/*.c src/lsp/*.c \
+            -o bin/shrimpl-lsp.exe -lm
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -D__USE_MINGW_ANSI_STDIO=1 -Iinclude \
+            -DSHRIMPL_HAVE_TLS=1 \
+            tests/test_runner.c \
+            src/core/common.c src/core/platform.c src/core/diag.c src/core/json.c src/core/crypto.c src/core/csv.c src/core/crypto_tls.c \
+            src/frontend/*.c src/vm/*.c src/runtime/*.c \
+            -o bin/test_runner.exe -lsqlite3 -lssl -lcrypto -lws2_32 -lm
+
+      - name: Verify Windows x86_64 binaries
+        run: |
+          ./bin/shrimpl.exe --version
+          ./bin/shrimpl-lsp.exe --version
+          ./bin/test_runner.exe
+          ./bin/shrimpl.exe test examples/*.shr tests/conformance/*.shr
+
+      - name: Upload Windows x86_64 binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: shrimpl-windows-x64
+          path: |
+            bin/shrimpl.exe
+            bin/shrimpl-lsp.exe

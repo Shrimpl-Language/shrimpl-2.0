@@ -2,6 +2,7 @@
 // Copyright (c) 2025-2026 Aisen D. Lopez-Ramos & BDT Apex Engineering
 
 #include "shrimpl/crypto.h"
+#include "shrimpl/dap.h"
 #include "shrimpl/vm.h"
 
 #include <math.h>
@@ -11,7 +12,25 @@ extern void sh_gc_free_all(ShVM *vm);
 
 void sh_vm_init(ShVM *vm) {
     memset(vm, 0, sizeof(*vm));
+    vm->stack_cap = SH_STACK_INIT_CAP;
+    vm->stack = sh_calloc(vm->stack_cap, sizeof(ShValue));
     vm->stack_top = vm->stack;
+
+    vm->frame_cap = SH_FRAMES_INIT_CAP;
+    vm->frames = sh_calloc((size_t)vm->frame_cap, sizeof(ShCallFrame));
+    vm->max_frames = SH_DEFAULT_MAX_FRAMES;
+    const char *env_mf = getenv("SHRIMPL_MAX_FRAMES");
+    if (env_mf && env_mf[0]) {
+        int parsed = atoi(env_mf);
+        if (parsed >= 64) vm->max_frames = parsed;
+    }
+
+    vm->handler_cap = SH_HANDLERS_INIT_CAP;
+    vm->handlers = sh_calloc((size_t)vm->handler_cap, sizeof(ShTryHandler));
+
+    vm->temp_root_cap = SH_TEMP_ROOTS_INIT_CAP;
+    vm->temp_roots = sh_calloc((size_t)vm->temp_root_cap, sizeof(ShValue));
+
     vm->next_gc = 1024u * 1024u;
     vm->gc_disabled = true;
     vm->globals = sh_map_new(vm);
@@ -27,12 +46,53 @@ void sh_vm_free(ShVM *vm) {
     free(vm->error_msg);
     vm->error_msg = NULL;
     sh_gc_free_all(vm);
+    free(vm->stack);
+    free(vm->frames);
+    free(vm->handlers);
+    free(vm->temp_roots);
+    vm->stack = NULL;
+    vm->stack_top = NULL;
+    vm->frames = NULL;
+    vm->handlers = NULL;
+    vm->temp_roots = NULL;
+}
+
+static void vm_ensure_stack(ShVM *vm, size_t extra) {
+    size_t used = (size_t)(vm->stack_top - vm->stack);
+    if (used + extra <= vm->stack_cap) return;
+
+    size_t new_cap = vm->stack_cap ? vm->stack_cap * 2 : SH_STACK_INIT_CAP;
+    while (new_cap < used + extra) new_cap *= 2;
+
+    /* Record open upvalue offsets BEFORE realloc so pointer arithmetic is strictly valid */
+    size_t uv_count = 0;
+    for (ShObjUpvalue *u = vm->open_upvalues; u != NULL; u = u->next_open) uv_count++;
+    size_t *uv_offs = uv_count > 0 ? sh_malloc(uv_count * sizeof(size_t)) : NULL;
+    size_t idx = 0;
+    for (ShObjUpvalue *u = vm->open_upvalues; u != NULL; u = u->next_open) {
+        uv_offs[idx++] = (size_t)(u->location - vm->stack);
+    }
+
+    vm->stack = sh_realloc(vm->stack, new_cap * sizeof(ShValue));
+    vm->stack_cap = new_cap;
+    vm->stack_top = vm->stack + used;
+
+    idx = 0;
+    for (ShObjUpvalue *u = vm->open_upvalues; u != NULL; u = u->next_open) {
+        u->location = vm->stack + uv_offs[idx++];
+    }
+    free(uv_offs);
+}
+
+static inline ShValue *frame_slots(ShVM *vm, const ShCallFrame *f) {
+    return vm->stack + f->slot_base;
 }
 
 static inline void vm_push(ShVM *vm, ShValue v) {
-    if (vm->stack_top - vm->stack < SH_STACK_MAX) {
-        *vm->stack_top++ = v;
+    if ((size_t)(vm->stack_top - vm->stack) >= vm->stack_cap) {
+        vm_ensure_stack(vm, 64);
     }
+    *vm->stack_top++ = v;
 }
 
 static inline ShValue vm_pop(ShVM *vm) {
@@ -186,7 +246,7 @@ static bool unwind_to_handler(ShVM *vm, int min_frame, ShValue thrown) {
         /* Roll back any inner frames cleanly */
         while (vm->frame_count - 1 > h.frame_index) {
             ShCallFrame *top = &vm->frames[vm->frame_count - 1];
-            close_upvalues(vm, top->slots);
+            close_upvalues(vm, frame_slots(vm, top));
             rollback_frame_contract(vm, top);
             vm->frame_count--;
         }
@@ -205,7 +265,7 @@ static bool unwind_to_handler(ShVM *vm, int min_frame, ShValue thrown) {
     /* Uncaught: roll back all frames down to min_frame */
     while (vm->frame_count > min_frame) {
         ShCallFrame *top = &vm->frames[vm->frame_count - 1];
-        close_upvalues(vm, top->slots);
+        close_upvalues(vm, frame_slots(vm, top));
         rollback_frame_contract(vm, top);
         vm->frame_count--;
     }
@@ -298,10 +358,16 @@ static bool setup_closure_frame(ShVM *vm, ShObjClosure *cl, ShValue receiver,
                                 int pos_argc, ShValue *pos_argv,
                                 int named_argc, ShObjString **keys, ShValue *vals,
                                 ShObjContractInst *cinst) {
-    if (vm->frame_count >= SH_MAX_FRAMES) {
+    if (vm->frame_count >= vm->max_frames) {
         return sh_vm_runtime_error(vm, "stack_overflow",
                                    "Maximum recursion depth (%d) exceeded in '%s'",
-                                   SH_MAX_FRAMES, cl->fn->name);
+                                   vm->max_frames, cl->fn->name);
+    }
+    if (vm->frame_count >= vm->frame_cap) {
+        int new_cap = vm->frame_cap * 2;
+        if (new_cap > vm->max_frames) new_cap = vm->max_frames;
+        vm->frames = sh_realloc(vm->frames, (size_t)new_cap * sizeof(ShCallFrame));
+        vm->frame_cap = new_cap;
     }
 
     ShObjFunction *fn = cl->fn;
@@ -351,12 +417,8 @@ static bool setup_closure_frame(ShVM *vm, ShObjClosure *cl, ShValue receiver,
         }
     }
 
-    ShValue *frame_base = vm->stack_top;
-    if ((frame_base - vm->stack) + arity + 16 >= SH_STACK_MAX) {
-        free(final_args);
-        free(filled);
-        return sh_vm_runtime_error(vm, "stack_overflow", "VM operand stack overflow");
-    }
+    vm_ensure_stack(vm, (size_t)arity + 32);
+    size_t frame_slot_base = (size_t)(vm->stack_top - vm->stack);
 
     vm_push(vm, receiver);
     for (int i = 0; i < arity; i++) {
@@ -369,7 +431,7 @@ static bool setup_closure_frame(ShVM *vm, ShObjClosure *cl, ShValue receiver,
     memset(f, 0, sizeof(*f));
     f->closure = cl;
     f->ip = fn->chunk->code;
-    f->slots = frame_base;
+    f->slot_base = frame_slot_base;
 
     if (cinst) {
         f->contract_inst = cinst;
@@ -402,6 +464,18 @@ static bool invoke_callable(ShVM *vm, ShValue callee, int pos_argc, ShValue *pos
                             bool inline_frame, ShValue *out_val) {
     if (sh_is_obj(callee, OBJ_CLOSURE)) {
         ShObjClosure *cl = (ShObjClosure *)callee.as.obj;
+        if (vm->aot_overrides && named_argc == 0 && cl->fn && cl->fn->name) {
+            ShValue ov;
+            if (sh_map_get(vm->aot_overrides, cl->fn->name, strlen(cl->fn->name), &ov) &&
+                sh_is_obj(ov, OBJ_NATIVE)) {
+                ShObjNative *nat = (ShObjNative *)ov.as.obj;
+                ShValue r = sh_val_none();
+                if (!nat->fn(vm, pos_argc, pos_argv, &r)) return false;
+                if (inline_frame) vm_push(vm, r);
+                else if (out_val) *out_val = r;
+                return true;
+            }
+        }
         if (!setup_closure_frame(vm, cl, callee, pos_argc, pos_argv, named_argc, keys, vals, NULL))
             return false;
         if (!inline_frame) {
@@ -570,6 +644,23 @@ static bool run_loop(ShVM *vm, int base_frame_count) {
             }
         }
 
+        if (vm->debug) {
+            size_t pc = (size_t)(frame->ip - chunk->code);
+            if (pc < chunk->count) {
+                ShSpan sp = chunk->spans[pc];
+                if (sp.line > 0 && (sp.line != vm->debug->last_line ||
+                                    sp.file_id != vm->debug->last_file_id ||
+                                    vm->frame_count != vm->debug->last_depth)) {
+                    vm->debug->last_line = sp.line;
+                    vm->debug->last_file_id = sp.file_id;
+                    vm->debug->last_depth = vm->frame_count;
+                    if (!vm->debug->on_step(vm, vm->debug, sp.file_id, sp.line, vm->frame_count)) {
+                        return true;
+                    }
+                }
+            }
+        }
+
         uint8_t op = read_u8(frame);
 
 #define VM_ERR(...)                                                                \
@@ -593,12 +684,12 @@ static bool run_loop(ShVM *vm, int base_frame_count) {
 
             case OP_GET_LOCAL: {
                 uint16_t slot = read_u16(frame);
-                vm_push(vm, frame->slots[slot]);
+                vm_push(vm, frame_slots(vm, frame)[slot]);
                 break;
             }
             case OP_SET_LOCAL: {
                 uint16_t slot = read_u16(frame);
-                frame->slots[slot] = vm_peek(vm, 0);
+                frame_slots(vm, frame)[slot] = vm_peek(vm, 0);
                 break;
             }
             case OP_GET_UPVALUE: {
@@ -915,6 +1006,11 @@ static bool run_loop(ShVM *vm, int base_frame_count) {
                         sh_gc_pop(vm);
                         VM_ERR("attribute", "Handle '%s' has no method '%s'", sh_val_type_name(obj), prop->data);
                     }
+                } else if (sh_is_obj(obj, OBJ_TENSOR) && vm->tensor_prop_resolver) {
+                    if (!vm->tensor_prop_resolver(vm, obj, prop->data, &res)) {
+                        sh_gc_pop(vm);
+                        VM_ERR("attribute", "Tensor has no property or method '%s'", prop->data);
+                    }
                 } else if (sh_is_obj(obj, OBJ_RESPONSE)) {
                     ShObjResponse *r = (ShObjResponse *)obj.as.obj;
                     if (strcmp(prop->data, "status") == 0) res = sh_val_int(r->status);
@@ -1095,7 +1191,7 @@ static bool run_loop(ShVM *vm, int base_frame_count) {
                 for (int i = 0; i < cl->upvalue_count; i++) {
                     uint8_t is_local = read_u8(frame);
                     uint8_t idx = read_u8(frame);
-                    if (is_local) cl->upvalues[i] = capture_upvalue(vm, frame->slots + idx);
+                    if (is_local) cl->upvalues[i] = capture_upvalue(vm, frame_slots(vm, frame) + idx);
                     else cl->upvalues[i] = frame->closure->upvalues[idx];
                 }
                 break;
@@ -1103,10 +1199,11 @@ static bool run_loop(ShVM *vm, int base_frame_count) {
 
             case OP_RETURN: {
                 ShValue result = vm_pop(vm);
-                close_upvalues(vm, frame->slots);
+                size_t sb = frame->slot_base;
+                close_upvalues(vm, vm->stack + sb);
                 finish_frame_contract(vm, frame);
                 vm->frame_count--;
-                vm->stack_top = frame->slots;
+                vm->stack_top = vm->stack + sb;
                 vm_push(vm, result);
                 if (vm->frame_count <= base_frame_count) return true;
                 break;
@@ -1115,13 +1212,16 @@ static bool run_loop(ShVM *vm, int base_frame_count) {
             case OP_TRY_PUSH: {
                 uint16_t catch_off = read_u16(frame);
                 uint16_t fin_off = read_u16(frame);
-                if (vm->handler_count < SH_MAX_TRY_HANDLERS) {
-                    ShTryHandler *h = &vm->handlers[vm->handler_count++];
-                    h->frame_index = vm->frame_count - 1;
-                    h->stack_depth = (size_t)(vm->stack_top - vm->stack);
-                    h->catch_ip = frame->ip + catch_off;
-                    h->finally_ip = fin_off ? (frame->ip + fin_off) : NULL;
+                if (vm->handler_count >= vm->handler_cap) {
+                    int ncap = vm->handler_cap ? vm->handler_cap * 2 : SH_HANDLERS_INIT_CAP;
+                    vm->handlers = sh_realloc(vm->handlers, (size_t)ncap * sizeof(ShTryHandler));
+                    vm->handler_cap = ncap;
                 }
+                ShTryHandler *h = &vm->handlers[vm->handler_count++];
+                h->frame_index = vm->frame_count - 1;
+                h->stack_depth = (size_t)(vm->stack_top - vm->stack);
+                h->catch_ip = frame->ip + catch_off;
+                h->finally_ip = fin_off ? (frame->ip + fin_off) : NULL;
                 break;
             }
             case OP_TRY_POP:

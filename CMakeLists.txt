@@ -13,12 +13,16 @@ else()
   if(APPLE)
     add_compile_definitions(_DARWIN_C_SOURCE)
   endif()
+  if(MINGW)
+    add_compile_definitions(__USE_MINGW_ANSI_STDIO=1)
+  endif()
 endif()
 
 include_directories(include)
 
 set(CORE_SRCS
   src/core/common.c
+  src/core/platform.c
   src/core/diag.c
   src/core/json.c
   src/core/crypto.c
@@ -49,6 +53,9 @@ if(CLI_SRCS)
   target_link_libraries(shrimpl PRIVATE SQLite::SQLite3 Threads::Threads)
   if(NOT MSVC)
     target_link_libraries(shrimpl PRIVATE m)
+  endif()
+  if(APPLE)
+    target_link_libraries(shrimpl PRIVATE "-framework Accelerate")
   endif()
   if(WIN32)
     target_link_libraries(shrimpl PRIVATE ws2_32)

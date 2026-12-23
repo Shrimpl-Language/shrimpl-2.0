@@ -85,6 +85,13 @@ typedef enum {
     OP_REGISTER_PLUGIN  /* pops plugin obj */
 } ShOpCode;
 
+typedef struct {
+    uint16_t slot;
+    size_t start_pc;
+    size_t end_pc; /* 0 = active to end of chunk */
+    char *name;
+} ShLocalDebug;
+
 struct ShChunk {
     uint8_t *code;
     size_t count;
@@ -96,6 +103,10 @@ struct ShChunk {
     ShValue *consts;
     size_t const_count;
     size_t const_cap;
+
+    ShLocalDebug *locals;
+    size_t local_count;
+    size_t local_cap;
 };
 
 void sh_chunk_init(ShChunk *c);
@@ -103,6 +114,8 @@ void sh_chunk_free(ShChunk *c);
 void sh_chunk_write(ShChunk *c, uint8_t byte, ShSpan span);
 void sh_chunk_write_u16(ShChunk *c, uint16_t val, ShSpan span);
 uint16_t sh_chunk_add_const(ShChunk *c, ShValue val);
+void sh_chunk_record_local(ShChunk *c, uint16_t slot, const char *name, size_t start_pc);
+void sh_chunk_close_local(ShChunk *c, uint16_t slot, size_t end_pc);
 void sh_chunk_disasm(const ShChunk *c, const char *name, ShStrBuf *out);
 
 #endif /* SHRIMPL_CHUNK_H */

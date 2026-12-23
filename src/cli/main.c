@@ -3,9 +3,17 @@
 
 #include "shrimpl/bytecode_io.h"
 #include "shrimpl/common.h"
+#include "shrimpl/contract_codegen.h"
+#include "shrimpl/dap.h"
+#include "shrimpl/pkg.h"
+#include "shrimpl/platform.h"
 #include "shrimpl/runner.h"
 
+#ifdef _WIN32
+#include <process.h>
+#else
 #include <unistd.h>
+#endif
 
 static void print_usage(void) {
     printf(
@@ -21,15 +29,23 @@ static void print_usage(void) {
         "                                                                Build standalone single-file binary\n"
         "  shrimpl build [--native] <file.shr> -o <out> [--emit-c F] [--key K|--key-env V] [--sign PRIV]\n"
         "                                                                AOT compile to stripped native binary\n"
+        "  shrimpl contract-build --target <evm|solana-c> <file.shr> -o <out> [--abi <abi.json>]\n"
+        "                                                                Compile Shrimpl contract to EVM/Solana\n"
         "  shrimpl check <file.shr> [--json]                             Typecheck, lint & verify contracts\n"
         "  shrimpl test <files...> [--json]                              Run all test \"...\": blocks\n"
         "  shrimpl fmt <files...> [--check]                              Format Shrimpl source canonically\n"
         "  shrimpl mcp <file.shr>                                        Expose tools/resources/prompts (MCP)\n"
+        "  shrimpl dap                                                   Start Debug Adapter Protocol (DAP) server\n"
         "  shrimpl repl                                                  Start interactive Shrimpl 2.0 REPL\n"
         "  shrimpl disasm <file.shr>                                     Disassemble compiled bytecode\n"
         "  shrimpl schema <file.shr>                                     Emit OpenAPI, Model & MCP schemas\n"
         "  shrimpl diagnostics <file.shr>                                Emit JSON diagnostics\n"
         "  shrimpl spec                                                  Print concise language reference\n"
+        "  shrimpl init [name]                                           Initialize shrimpl.toml project\n"
+        "  shrimpl install [pkg] [--registry URL]                        Install package(s) from registry\n"
+        "  shrimpl remove <pkg>                                          Remove installed package\n"
+        "  shrimpl list                                                  List project dependencies\n"
+        "  shrimpl publish [--registry URL]                              Publish package to registry\n"
         "  shrimpl lsp [--exe]                                           Launch sibling shrimpl-lsp server\n"
         "  shrimpl --version                                             Show version\n",
         SHRIMPL_VERSION);
@@ -68,6 +84,7 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (strcmp(cmd, "spec") == 0) return sh_cmd_spec();
+    if (strcmp(cmd, "dap") == 0) return sh_cmd_dap();
     if (strcmp(cmd, "repl") == 0) return sh_cmd_repl();
     if (strcmp(cmd, "keygen") == 0) return sh_cmd_keygen();
 
@@ -227,23 +244,75 @@ int main(int argc, char **argv) {
         if (argc < 3) { fprintf(stderr, "Usage: shrimpl schema <file.shr>\n"); return 2; }
         return sh_cmd_schema(argv[2]);
     }
+    if (strcmp(cmd, "contract-build") == 0) {
+        const char *target = "evm", *file = NULL, *out_path = NULL, *abi_path = NULL, *cname = NULL;
+        for (int i = 2; i < argc; i++) {
+            if (strcmp(argv[i], "--target") == 0 && i + 1 < argc) target = argv[++i];
+            else if (strcmp(argv[i], "-o") == 0 && i + 1 < argc) out_path = argv[++i];
+            else if (strcmp(argv[i], "--abi") == 0 && i + 1 < argc) abi_path = argv[++i];
+            else if (strcmp(argv[i], "--contract") == 0 && i + 1 < argc) cname = argv[++i];
+            else if (!file) file = argv[i];
+        }
+        if (!file || !out_path) {
+            fprintf(stderr, "Usage: shrimpl contract-build --target <evm|solana-c> <file.shr> -o <out> [--abi <abi.json>] [--contract <Name>]\n");
+            return 2;
+        }
+        return sh_cmd_contract_build(target, file, out_path, abi_path, cname);
+    }
+    if (strcmp(cmd, "init") == 0) {
+        return sh_cmd_pkg_init(argc >= 3 ? argv[2] : NULL);
+    }
+    if (strcmp(cmd, "install") == 0) {
+        const char *pkg = NULL, *reg = NULL;
+        for (int i = 2; i < argc; i++) {
+            if (strcmp(argv[i], "--registry") == 0 && i + 1 < argc) reg = argv[++i];
+            else if (!pkg) pkg = argv[i];
+        }
+        return sh_cmd_pkg_install(pkg, reg);
+    }
+    if (strcmp(cmd, "remove") == 0 || strcmp(cmd, "uninstall") == 0) {
+        if (argc < 3) { fprintf(stderr, "Usage: shrimpl remove <pkg>\n"); return 2; }
+        return sh_cmd_pkg_remove(argv[2]);
+    }
+    if (strcmp(cmd, "list") == 0) {
+        return sh_cmd_pkg_list();
+    }
+    if (strcmp(cmd, "publish") == 0) {
+        const char *reg = NULL;
+        for (int i = 2; i < argc; i++) {
+            if (strcmp(argv[i], "--registry") == 0 && i + 1 < argc) reg = argv[++i];
+        }
+        return sh_cmd_pkg_publish(reg);
+    }
     if (strcmp(cmd, "lsp") == 0) {
         char *dir = sh_dirname(argv[0]);
         ShStrBuf lsp_path;
         sh_sb_init(&lsp_path);
+#ifdef _WIN32
+        sh_sb_printf(&lsp_path, "%s/shrimpl-lsp.exe", dir);
+#else
         sh_sb_printf(&lsp_path, "%s/shrimpl-lsp", dir);
+#endif
         free(dir);
         if (argc >= 3 && strcmp(argv[2], "--exe") == 0) {
             printf("%s\n", lsp_path.data);
             sh_sb_free(&lsp_path);
             return 0;
         }
+#ifdef _WIN32
+        const char *new_argv[2] = { lsp_path.data, NULL };
+        int rc = (int)_spawnv(_P_WAIT, lsp_path.data, new_argv);
+        if (rc < 0) rc = (int)_spawnvp(_P_WAIT, "shrimpl-lsp", new_argv);
+        sh_sb_free(&lsp_path);
+        return rc < 0 ? 1 : rc;
+#else
         char *new_argv[2] = { lsp_path.data, NULL };
         execv(lsp_path.data, new_argv);
         execvp("shrimpl-lsp", new_argv);
         fprintf(stderr, "Failed to launch shrimpl-lsp (%s)\n", lsp_path.data);
         sh_sb_free(&lsp_path);
         return 1;
+#endif
     }
 
     /* Convenience: `shrimpl <file.shr|.shrb|.shre>` runs the file directly */

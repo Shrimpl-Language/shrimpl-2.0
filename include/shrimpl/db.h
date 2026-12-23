@@ -6,9 +6,9 @@
 
 #include "shrimpl/common.h"
 #include "shrimpl/json.h"
+#include "shrimpl/platform_net.h"
 #include "shrimpl/value.h"
 
-#include <pthread.h>
 #include <sqlite3.h>
 
 #ifndef SH_DB_TYPEDEF
@@ -18,7 +18,7 @@ typedef struct ShDb ShDb;
 
 struct ShDb {
     sqlite3 *conn;
-    pthread_mutex_t mu;
+    sh_mutex_t mu;
     char *path;
 };
 

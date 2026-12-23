@@ -2,6 +2,7 @@
 // Copyright (c) 2025-2026 Aisen D. Lopez-Ramos & BDT Apex Engineering
 
 #include "shrimpl/lsp.h"
+#include "shrimpl/platform.h"
 
 int main(int argc, char **argv) {
     int log_level = 0;
@@ -20,5 +21,6 @@ int main(int argc, char **argv) {
             else if (strcmp(argv[i], "info") == 0) log_level = 1;
         }
     }
+    sh_set_binary_stdio();
     return sh_lsp_run_stdio(log_level);
 }

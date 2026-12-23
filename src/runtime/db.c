@@ -89,7 +89,7 @@ static ShJson *row_from_stmt(sqlite3_stmt *stmt) {
 
 ShDb *sh_db_open(const char *path, char **out_err) {
     ShDb *db = sh_calloc(1, sizeof(ShDb));
-    pthread_mutex_init(&db->mu, NULL);
+    sh_mutex_init(&db->mu);
     db->path = sh_strdup((path && path[0]) ? path : ":memory:");
 
     int rc = sqlite3_open_v2(db->path, &db->conn,
@@ -97,7 +97,7 @@ ShDb *sh_db_open(const char *path, char **out_err) {
     if (rc != SQLITE_OK) {
         if (out_err) *out_err = sh_strdup(db->conn ? sqlite3_errmsg(db->conn) : "sqlite3_open failed");
         if (db->conn) sqlite3_close(db->conn);
-        pthread_mutex_destroy(&db->mu);
+        sh_mutex_destroy(&db->mu);
         free(db->path);
         free(db);
         return NULL;
@@ -115,13 +115,13 @@ ShDb *sh_db_open(const char *path, char **out_err) {
 
 void sh_db_close(ShDb *db) {
     if (!db) return;
-    pthread_mutex_lock(&db->mu);
+    sh_mutex_lock(&db->mu);
     if (db->conn) {
         sqlite3_close(db->conn);
         db->conn = NULL;
     }
-    pthread_mutex_unlock(&db->mu);
-    pthread_mutex_destroy(&db->mu);
+    sh_mutex_unlock(&db->mu);
+    sh_mutex_destroy(&db->mu);
     free(db->path);
     free(db);
 }
@@ -131,7 +131,7 @@ bool sh_db_migrate_model(ShDb *db, const ShObjModel *model, char **out_err) {
         if (out_err) *out_err = sh_strdup("Invalid model for migration");
         return false;
     }
-    pthread_mutex_lock(&db->mu);
+    sh_mutex_lock(&db->mu);
 
     ShStrBuf sql;
     sh_sb_init(&sql);
@@ -162,7 +162,7 @@ bool sh_db_migrate_model(ShDb *db, const ShObjModel *model, char **out_err) {
     if (rc != SQLITE_OK) {
         if (out_err) *out_err = sh_strdup(errmsg ? errmsg : sqlite3_errmsg(db->conn));
         sqlite3_free(errmsg);
-        pthread_mutex_unlock(&db->mu);
+        sh_mutex_unlock(&db->mu);
         return false;
     }
 
@@ -215,7 +215,7 @@ bool sh_db_migrate_model(ShDb *db, const ShObjModel *model, char **out_err) {
 
     for (size_t j = 0; j < ex_count; j++) free(existing[j]);
     free(existing);
-    pthread_mutex_unlock(&db->mu);
+    sh_mutex_unlock(&db->mu);
     return ok;
 }
 
@@ -224,7 +224,7 @@ ShJson *sh_db_insert(ShDb *db, const char *table, const ShJson *row, char **out_
         if (out_err) *out_err = sh_strdup("db.insert requires a valid table name and non-empty object");
         return NULL;
     }
-    pthread_mutex_lock(&db->mu);
+    sh_mutex_lock(&db->mu);
 
     ShStrBuf sql;
     sh_sb_init(&sql);
@@ -234,7 +234,7 @@ ShJson *sh_db_insert(ShDb *db, const char *table, const ShJson *row, char **out_
     for (size_t i = 0; i < row->as.obj.count; i++) {
         if (!valid_ident(row->as.obj.entries[i].key)) {
             sh_sb_free(&sql);
-            pthread_mutex_unlock(&db->mu);
+            sh_mutex_unlock(&db->mu);
             if (out_err) *out_err = sh_strdup("Invalid column identifier in db.insert");
             return NULL;
         }
@@ -252,7 +252,7 @@ ShJson *sh_db_insert(ShDb *db, const char *table, const ShJson *row, char **out_
     if (sqlite3_prepare_v2(db->conn, sql.data, -1, &stmt, NULL) != SQLITE_OK) {
         if (out_err) *out_err = sh_strdup(sqlite3_errmsg(db->conn));
         sh_sb_free(&sql);
-        pthread_mutex_unlock(&db->mu);
+        sh_mutex_unlock(&db->mu);
         return NULL;
     }
     sh_sb_free(&sql);
@@ -265,12 +265,12 @@ ShJson *sh_db_insert(ShDb *db, const char *table, const ShJson *row, char **out_
     sqlite3_finalize(stmt);
     if (rc != SQLITE_DONE) {
         if (out_err) *out_err = sh_strdup(sqlite3_errmsg(db->conn));
-        pthread_mutex_unlock(&db->mu);
+        sh_mutex_unlock(&db->mu);
         return NULL;
     }
 
     int64_t rowid = (int64_t)sqlite3_last_insert_rowid(db->conn);
-    pthread_mutex_unlock(&db->mu);
+    sh_mutex_unlock(&db->mu);
 
     ShJson *res = sh_json_clone(row);
     if (!sh_json_object_get(res, "id")) {
@@ -285,7 +285,7 @@ ShJson *sh_db_find(ShDb *db, const char *table, const char *pk_col, const ShJson
         return NULL;
     }
     const char *pk = pk_col ? pk_col : "id";
-    pthread_mutex_lock(&db->mu);
+    sh_mutex_lock(&db->mu);
 
     ShStrBuf sql;
     sh_sb_init(&sql);
@@ -299,7 +299,7 @@ ShJson *sh_db_find(ShDb *db, const char *table, const char *pk_col, const ShJson
     if (sqlite3_prepare_v2(db->conn, sql.data, -1, &stmt, NULL) != SQLITE_OK) {
         if (out_err) *out_err = sh_strdup(sqlite3_errmsg(db->conn));
         sh_sb_free(&sql);
-        pthread_mutex_unlock(&db->mu);
+        sh_mutex_unlock(&db->mu);
         return NULL;
     }
     sh_sb_free(&sql);
@@ -315,7 +315,7 @@ ShJson *sh_db_find(ShDb *db, const char *table, const char *pk_col, const ShJson
         if (out_err) *out_err = sh_strdup(sqlite3_errmsg(db->conn));
     }
     sqlite3_finalize(stmt);
-    pthread_mutex_unlock(&db->mu);
+    sh_mutex_unlock(&db->mu);
     return res;
 }
 
@@ -324,7 +324,7 @@ ShJson *sh_db_all(ShDb *db, const char *table, int limit, int offset, char **out
         if (out_err) *out_err = sh_strdup("Invalid table in db.all");
         return NULL;
     }
-    pthread_mutex_lock(&db->mu);
+    sh_mutex_lock(&db->mu);
 
     ShStrBuf sql;
     sh_sb_init(&sql);
@@ -338,7 +338,7 @@ ShJson *sh_db_all(ShDb *db, const char *table, int limit, int offset, char **out
     if (sqlite3_prepare_v2(db->conn, sql.data, -1, &stmt, NULL) != SQLITE_OK) {
         if (out_err) *out_err = sh_strdup(sqlite3_errmsg(db->conn));
         sh_sb_free(&sql);
-        pthread_mutex_unlock(&db->mu);
+        sh_mutex_unlock(&db->mu);
         return NULL;
     }
     sh_sb_free(&sql);
@@ -354,7 +354,7 @@ ShJson *sh_db_all(ShDb *db, const char *table, int limit, int offset, char **out
         arr = NULL;
     }
     sqlite3_finalize(stmt);
-    pthread_mutex_unlock(&db->mu);
+    sh_mutex_unlock(&db->mu);
     return arr;
 }
 
@@ -366,7 +366,7 @@ ShJson *sh_db_where(ShDb *db, const char *table, const ShJson *filter, char **ou
     if (!filter || filter->kind != SH_JSON_OBJECT || filter->as.obj.count == 0) {
         return sh_db_all(db, table, 0, 0, out_err);
     }
-    pthread_mutex_lock(&db->mu);
+    sh_mutex_lock(&db->mu);
 
     ShStrBuf sql;
     sh_sb_init(&sql);
@@ -376,7 +376,7 @@ ShJson *sh_db_where(ShDb *db, const char *table, const ShJson *filter, char **ou
     for (size_t i = 0; i < filter->as.obj.count; i++) {
         if (!valid_ident(filter->as.obj.entries[i].key)) {
             sh_sb_free(&sql);
-            pthread_mutex_unlock(&db->mu);
+            sh_mutex_unlock(&db->mu);
             if (out_err) *out_err = sh_strdup("Invalid column in db.where");
             return NULL;
         }
@@ -394,7 +394,7 @@ ShJson *sh_db_where(ShDb *db, const char *table, const ShJson *filter, char **ou
     if (sqlite3_prepare_v2(db->conn, sql.data, -1, &stmt, NULL) != SQLITE_OK) {
         if (out_err) *out_err = sh_strdup(sqlite3_errmsg(db->conn));
         sh_sb_free(&sql);
-        pthread_mutex_unlock(&db->mu);
+        sh_mutex_unlock(&db->mu);
         return NULL;
     }
     sh_sb_free(&sql);
@@ -417,7 +417,7 @@ ShJson *sh_db_where(ShDb *db, const char *table, const ShJson *filter, char **ou
         arr = NULL;
     }
     sqlite3_finalize(stmt);
-    pthread_mutex_unlock(&db->mu);
+    sh_mutex_unlock(&db->mu);
     return arr;
 }
 
@@ -429,7 +429,7 @@ int64_t sh_db_update(ShDb *db, const char *table, const char *pk_col, const ShJs
         return -1;
     }
     const char *pk = pk_col ? pk_col : "id";
-    pthread_mutex_lock(&db->mu);
+    sh_mutex_lock(&db->mu);
 
     ShStrBuf sql;
     sh_sb_init(&sql);
@@ -439,7 +439,7 @@ int64_t sh_db_update(ShDb *db, const char *table, const char *pk_col, const ShJs
     for (size_t i = 0; i < patch->as.obj.count; i++) {
         if (!valid_ident(patch->as.obj.entries[i].key)) {
             sh_sb_free(&sql);
-            pthread_mutex_unlock(&db->mu);
+            sh_mutex_unlock(&db->mu);
             if (out_err) *out_err = sh_strdup("Invalid column in db.update");
             return -1;
         }
@@ -455,7 +455,7 @@ int64_t sh_db_update(ShDb *db, const char *table, const char *pk_col, const ShJs
     if (sqlite3_prepare_v2(db->conn, sql.data, -1, &stmt, NULL) != SQLITE_OK) {
         if (out_err) *out_err = sh_strdup(sqlite3_errmsg(db->conn));
         sh_sb_free(&sql);
-        pthread_mutex_unlock(&db->mu);
+        sh_mutex_unlock(&db->mu);
         return -1;
     }
     sh_sb_free(&sql);
@@ -470,11 +470,11 @@ int64_t sh_db_update(ShDb *db, const char *table, const char *pk_col, const ShJs
     sqlite3_finalize(stmt);
     if (rc != SQLITE_DONE) {
         if (out_err) *out_err = sh_strdup(sqlite3_errmsg(db->conn));
-        pthread_mutex_unlock(&db->mu);
+        sh_mutex_unlock(&db->mu);
         return -1;
     }
     int64_t ch = sqlite3_changes(db->conn);
-    pthread_mutex_unlock(&db->mu);
+    sh_mutex_unlock(&db->mu);
     return ch;
 }
 
@@ -484,7 +484,7 @@ int64_t sh_db_delete(ShDb *db, const char *table, const char *pk_col, const ShJs
         return -1;
     }
     const char *pk = pk_col ? pk_col : "id";
-    pthread_mutex_lock(&db->mu);
+    sh_mutex_lock(&db->mu);
 
     ShStrBuf sql;
     sh_sb_init(&sql);
@@ -498,7 +498,7 @@ int64_t sh_db_delete(ShDb *db, const char *table, const char *pk_col, const ShJs
     if (sqlite3_prepare_v2(db->conn, sql.data, -1, &stmt, NULL) != SQLITE_OK) {
         if (out_err) *out_err = sh_strdup(sqlite3_errmsg(db->conn));
         sh_sb_free(&sql);
-        pthread_mutex_unlock(&db->mu);
+        sh_mutex_unlock(&db->mu);
         return -1;
     }
     sh_sb_free(&sql);
@@ -508,11 +508,11 @@ int64_t sh_db_delete(ShDb *db, const char *table, const char *pk_col, const ShJs
     sqlite3_finalize(stmt);
     if (rc != SQLITE_DONE) {
         if (out_err) *out_err = sh_strdup(sqlite3_errmsg(db->conn));
-        pthread_mutex_unlock(&db->mu);
+        sh_mutex_unlock(&db->mu);
         return -1;
     }
     int64_t ch = sqlite3_changes(db->conn);
-    pthread_mutex_unlock(&db->mu);
+    sh_mutex_unlock(&db->mu);
     return ch;
 }
 
@@ -521,7 +521,7 @@ int64_t sh_db_count(ShDb *db, const char *table, const ShJson *filter, char **ou
         if (out_err) *out_err = sh_strdup("Invalid table in db.count");
         return -1;
     }
-    pthread_mutex_lock(&db->mu);
+    sh_mutex_lock(&db->mu);
 
     ShStrBuf sql;
     sh_sb_init(&sql);
@@ -532,7 +532,7 @@ int64_t sh_db_count(ShDb *db, const char *table, const ShJson *filter, char **ou
         for (size_t i = 0; i < filter->as.obj.count; i++) {
             if (!valid_ident(filter->as.obj.entries[i].key)) {
                 sh_sb_free(&sql);
-                pthread_mutex_unlock(&db->mu);
+                sh_mutex_unlock(&db->mu);
                 if (out_err) *out_err = sh_strdup("Invalid column in db.count");
                 return -1;
             }
@@ -548,7 +548,7 @@ int64_t sh_db_count(ShDb *db, const char *table, const ShJson *filter, char **ou
     if (sqlite3_prepare_v2(db->conn, sql.data, -1, &stmt, NULL) != SQLITE_OK) {
         if (out_err) *out_err = sh_strdup(sqlite3_errmsg(db->conn));
         sh_sb_free(&sql);
-        pthread_mutex_unlock(&db->mu);
+        sh_mutex_unlock(&db->mu);
         return -1;
     }
     sh_sb_free(&sql);
@@ -567,7 +567,7 @@ int64_t sh_db_count(ShDb *db, const char *table, const ShJson *filter, char **ou
         count = sqlite3_column_int64(stmt, 0);
     }
     sqlite3_finalize(stmt);
-    pthread_mutex_unlock(&db->mu);
+    sh_mutex_unlock(&db->mu);
     return count;
 }
 
@@ -576,12 +576,12 @@ ShJson *sh_db_query(ShDb *db, const char *sql, const ShJson *params, char **out_
         if (out_err) *out_err = sh_strdup("Invalid db.query call");
         return NULL;
     }
-    pthread_mutex_lock(&db->mu);
+    sh_mutex_lock(&db->mu);
 
     sqlite3_stmt *stmt = NULL;
     if (sqlite3_prepare_v2(db->conn, sql, -1, &stmt, NULL) != SQLITE_OK) {
         if (out_err) *out_err = sh_strdup(sqlite3_errmsg(db->conn));
-        pthread_mutex_unlock(&db->mu);
+        sh_mutex_unlock(&db->mu);
         return NULL;
     }
 
@@ -617,6 +617,6 @@ ShJson *sh_db_query(ShDb *db, const char *sql, const ShJson *params, char **out_
     }
 
     sqlite3_finalize(stmt);
-    pthread_mutex_unlock(&db->mu);
+    sh_mutex_unlock(&db->mu);
     return out;
 }

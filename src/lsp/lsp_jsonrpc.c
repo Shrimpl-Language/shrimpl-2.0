@@ -2,9 +2,9 @@
 // Copyright (c) 2025-2026 Aisen D. Lopez-Ramos & BDT Apex Engineering
 
 #include "shrimpl/lsp.h"
+#include "shrimpl/platform.h"
 
 #include <ctype.h>
-#include <strings.h>
 
 ShJson *sh_lsp_read_message(FILE *in) {
     char line[4096];
@@ -19,7 +19,7 @@ ShJson *sh_lsp_read_message(FILE *in) {
             continue;
         }
         got_header = true;
-        if (strncasecmp(line, "Content-Length:", 15) == 0) {
+        if (sh_strncasecmp(line, "Content-Length:", 15) == 0) {
             const char *p = line + 15;
             while (*p == ' ' || *p == '\t') p++;
             content_len = (size_t)strtoull(p, NULL, 10);

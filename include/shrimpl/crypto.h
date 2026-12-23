@@ -11,6 +11,10 @@
 void sh_sha256(const uint8_t *data, size_t len, uint8_t out[32]);
 void sh_sha256_hex(const uint8_t *data, size_t len, char out_hex[65]);
 
+/* Pure-C11 Ethereum Keccak-256 (0x01 domain separator — EVM selectors & addresses) */
+void sh_keccak256(const uint8_t *data, size_t len, uint8_t out[32]);
+void sh_keccak256_hex(const uint8_t *data, size_t len, char out_hex[65]);
+
 /* Pure-C11 SHA-1 (RFC 3174 — used for RFC 6455 WebSocket Sec-WebSocket-Accept) */
 void sh_sha1(const uint8_t *data, size_t len, uint8_t out[20]);
 

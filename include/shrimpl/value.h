@@ -59,7 +59,8 @@ typedef enum {
     OBJ_PLUGIN,
     OBJ_MODULE,
     OBJ_RESPONSE,
-    OBJ_HANDLE
+    OBJ_HANDLE,
+    OBJ_TENSOR
 } ShObjKind;
 
 struct ShObj {
@@ -270,6 +271,8 @@ typedef enum {
     HANDLE_WS,
     HANDLE_TCP,
     HANDLE_TCP_LISTENER,
+    HANDLE_OPTIMIZER,
+    HANDLE_TOKENIZER,
     HANDLE_CUSTOM
 } ShHandleKind;
 
@@ -278,7 +281,29 @@ typedef struct {
     ShHandleKind handle_kind;
     void *ptr;
     void (*release_fn)(void *);
+    ShValue kept_ref;
 } ShObjHandle;
+
+typedef struct ShObjTensor ShObjTensor;
+
+struct ShObjTensor {
+    ShObj obj;
+    float *data;
+    size_t size;
+    int ndim;
+    size_t shape[8];
+    bool requires_grad;
+    ShObjTensor *grad;
+    /* Reverse-mode autograd node */
+    int grad_op;
+    ShObjTensor **parents;
+    int parent_count;
+    float aux_f[4];
+    int aux_i[4];
+    int *aux_idx;
+    size_t aux_idx_len;
+    ShObjTensor *aux_tensor;
+};
 
 /* Type predicates */
 static inline bool sh_is_obj(ShValue v, ShObjKind k) {

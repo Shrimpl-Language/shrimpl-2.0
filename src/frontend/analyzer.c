@@ -150,6 +150,11 @@ static bool is_builtin_global(const char *name, int *min_a, int *max_a, const ch
         {"sys", 0, 0, "module"},
         {"df", 0, 0, "module"},
         {"ml", 0, 0, "module"},
+        {"tensor", 0, 0, "module"},
+        {"nn", 0, 0, "module"},
+        {"optim", 0, 0, "module"},
+        {"jepa", 0, 0, "module"},
+        {"tokenizer", 0, 0, "module"},
         {"config", 0, 0, "module"},
     };
     for (size_t i = 0; i < sizeof(BUILTINS) / sizeof(BUILTINS[0]); i++) {

@@ -1,0 +1,92 @@
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+# Copyright (c) 2025-2026 Aisen D. Lopez-Ramos & BDT Apex Engineering
+
+# Conformance Suite — Native C11 Tensor Autograd, LLM & JEPA Primitives
+
+func absf(x):
+  if x < 0.0:
+    return -x
+  return x
+
+func check_grad_1d(vals, make_loss, tol):
+  let eps = 0.002
+  let t = tensor.from_list(vals, true)
+  let loss = make_loss(t)
+  loss.backward()
+  let ag = t.grad.to_list()
+  let n = len(vals)
+  for i in range(n):
+    let plus = []
+    let minus = []
+    for j in range(n):
+      if j == i:
+        plus = list.push(plus, vals[j] + eps)
+        minus = list.push(minus, vals[j] - eps)
+      else:
+        plus = list.push(plus, vals[j])
+        minus = list.push(minus, vals[j])
+    let lp = make_loss(tensor.from_list(plus, false)).item()
+    let lm = make_loss(tensor.from_list(minus, false)).item()
+    let ng = (lp - lm) / (2.0 * eps)
+    let diff = absf(ag[i] - ng)
+    assert diff < tol, "grad mismatch at idx {i}: analytic={ag[i]} numeric={ng} diff={diff}"
+
+test "autograd numerical gradients for matmul, linear, activations, rmsnorm, layernorm":
+  tensor.manual_seed(42)
+  let w = tensor.from_list([[0.4, -0.3, 0.2], [0.1, 0.5, -0.4]], false)
+  let b = tensor.from_list([0.1, -0.2], false)
+  let gamma = tensor.from_list([1.1, 0.9, 1.05], false)
+  let beta = tensor.from_list([0.05, -0.05, 0.02], false)
+
+  check_grad_1d([0.5, -0.4, 0.8, -0.2, 0.6, 0.3], fn(t) => tensor.sum(nn.linear(t.reshape([2, 3]), w, b)), 0.005)
+  check_grad_1d([0.5, -0.4, 0.8, -0.2, 0.6, 0.3], fn(t) => tensor.sum(tensor.matmul(t.reshape([2, 3]), w.T)), 0.005)
+  check_grad_1d([0.4, -0.6, 0.9, -0.2], fn(t) => tensor.sum(nn.gelu(t)), 0.005)
+  check_grad_1d([0.4, -0.6, 0.9, -0.2], fn(t) => tensor.sum(nn.silu(t)), 0.005)
+  check_grad_1d([0.5, -0.4, 0.8, -0.2, 0.6, 0.3], fn(t) => tensor.sum(nn.rmsnorm(t.reshape([2, 3]), gamma, 0.0001)), 0.005)
+  check_grad_1d([0.5, -0.4, 0.8, -0.2, 0.6, 0.3], fn(t) => tensor.sum(nn.layernorm(t.reshape([2, 3]), gamma, beta, 0.0001)), 0.005)
+
+test "autograd numerical gradients for rope, causal attention, embedding, cross_entropy":
+  tensor.manual_seed(7)
+  let k = tensor.from_list([[0.2, -0.1, 0.4, 0.3], [-0.3, 0.5, -0.2, 0.1], [0.1, 0.2, -0.4, 0.6]], false)
+  let v = tensor.from_list([[0.3, 0.1, -0.2, 0.4], [0.5, -0.3, 0.2, -0.1], [-0.2, 0.4, 0.3, 0.2]], false)
+  let q_vals = [0.2, -0.3, 0.5, 0.1, -0.4, 0.2, 0.3, -0.1, 0.1, 0.4, -0.2, 0.3]
+
+  check_grad_1d(q_vals, fn(t) => tensor.sum(nn.rope(t.reshape([3, 4]), 10000.0)), 0.005)
+  check_grad_1d(q_vals, fn(t) => tensor.sum(nn.attention(t.reshape([3, 4]), k, v, true)), 0.005)
+  check_grad_1d([0.3, -0.5, 0.8, 0.1, 0.6, -0.2], fn(t) => nn.cross_entropy(t.reshape([2, 3]), [2, 0]), 0.005)
+  check_grad_1d([0.1, 0.2, 0.3, 0.4, 0.5, 0.6], fn(t) => tensor.sum(nn.embedding(t.reshape([3, 2]), [0, 2, 0])), 0.005)
+
+test "autograd numerical gradients for JEPA cosine, smooth_l1, vicreg, gather, and EMA":
+  let tgt = tensor.from_list([[0.4, -0.2, 0.7], [-0.5, 0.6, 0.1]], false)
+  check_grad_1d([0.2, 0.5, -0.3, 0.4, -0.1, 0.6], fn(t) => jepa.cosine_loss(t.reshape([2, 3]), tgt), 0.005)
+  check_grad_1d([0.2, 0.5, -0.3, 0.4, -0.1, 0.6], fn(t) => jepa.smooth_l1_loss(t.reshape([2, 3]), tgt, 0.5), 0.005)
+  check_grad_1d([0.1, -0.2, 0.3, 0.4, -0.1, 0.2, -0.3, 0.5, -0.4], fn(t) => jepa.vicreg_loss(t.reshape([3, 3]), 1.0, 0.2, 1.0), 0.01)
+  check_grad_1d([0.1, 0.2, 0.3, 0.4, 0.5, 0.6], fn(t) => tensor.sum(jepa.gather(t.reshape([3, 2]), [2, 0])), 0.005)
+
+  let c_p = tensor.from_list([1.0, 2.0], true)
+  let t_p = tensor.from_list([0.0, 0.0], false)
+  jepa.ema_update([t_p], [c_p], 0.9)
+  let out_vals = t_p.to_list()
+  assert absf(out_vals[0] - 0.1) < 0.0001, "EMA update mismatch"
+  assert absf(out_vals[1] - 0.2) < 0.0001, "EMA update mismatch"
+
+test "byte-level BPE tokenizer and checkpoint / safetensors roundtrip":
+  let corpus = "shrimpl trains llm and jepa models! shrimpl trains llm and jepa models! sovereign c11 runtime!"
+  let tok = tokenizer.train_bpe(corpus, 272)
+  assert tok.vocab_size() > 256, "BPE should learn merges"
+  let ids = tok.encode("shrimpl trains jepa!")
+  assert len(ids) < len("shrimpl trains jepa!"), "BPE should compress repeated patterns"
+  let dec = tok.decode(ids)
+  assert dec == "shrimpl trains jepa!", "BPE decode roundtrip mismatch"
+
+  let w = tensor.from_list([[1.25, -2.5], [3.75, 0.5]], true)
+  let ckpt_path = ".shrimpl_test_ckpt.shrt"
+  let st_path = ".shrimpl_test_ckpt.safetensors"
+  assert tensor.save_checkpoint(ckpt_path, { w: w }), "save_checkpoint failed"
+  assert tensor.export_safetensors(st_path, { w: w }), "export_safetensors failed"
+  let loaded = tensor.load_checkpoint(ckpt_path)
+  let lv = loaded.w.to_list()
+  assert absf(lv[0][0] - 1.25) < 0.0001, "checkpoint value mismatch"
+  assert absf(lv[1][1] - 0.5) < 0.0001, "checkpoint value mismatch"
+  fs.delete(ckpt_path)
+  fs.delete(st_path)

@@ -3,13 +3,7 @@
 
 #include "shrimpl/bytecode_io.h"
 #include "shrimpl/crypto.h"
-
-#include <sys/stat.h>
-#include <unistd.h>
-
-#ifdef __APPLE__
-#include <mach-o/dyld.h>
-#endif
+#include "shrimpl/platform.h"
 
 /* ---------- Byte Buffer Writer / Reader ---------- */
 
@@ -1017,29 +1011,7 @@ static const char BUNDLE_MAGIC[13] = "SHRIMPL_BND2";
 #define BUNDLE_FOOTER_SIZE 24u
 
 char *sh_get_self_exe_path(const char *argv0) {
-#ifdef __APPLE__
-    uint32_t sz = 0;
-    _NSGetExecutablePath(NULL, &sz);
-    if (sz > 0) {
-        char *buf = sh_malloc(sz + 1);
-        if (_NSGetExecutablePath(buf, &sz) == 0) {
-            char *rp = realpath(buf, NULL);
-            if (rp) { free(buf); return rp; }
-            return buf;
-        }
-        free(buf);
-    }
-#elif defined(__linux__)
-    char buf[4096];
-    ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
-    if (n > 0) { buf[n] = '\0'; return sh_strdup(buf); }
-#endif
-    if (argv0) {
-        char *rp = realpath(argv0, NULL);
-        if (rp) return rp;
-        return sh_strdup(argv0);
-    }
-    return sh_strdup("shrimpl");
+    return sh_platform_self_exe(argv0);
 }
 
 bool sh_bundle_create(const char *self_exe_path, const uint8_t *payload, size_t payload_len,
@@ -1089,7 +1061,7 @@ bool sh_bundle_create(const char *self_exe_path, const uint8_t *payload, size_t 
         if (out_err) *out_err = sh_strdup("Failed writing standalone bundle executable");
         return false;
     }
-    chmod(out_path, 0755);
+    sh_make_executable(out_path);
     return true;
 }
 

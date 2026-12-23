@@ -1,0 +1,94 @@
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+# Copyright (c) 2025-2026 Aisen D. Lopez-Ramos & BDT Apex Engineering
+
+# Shrimpl 2.0 — Real Tiny JEPA (Joint-Embedding Predictive Architecture) Trainer
+# Context Encoder + EMA Target Encoder (stop-grad) + Latent Predictor + Smooth-L1 + VICReg
+
+func run_tiny_jepa_training() -> map:
+  tensor.manual_seed(2026)
+  let seq_len = 8
+  let d_in = 8
+  let d_lat = 12
+
+  # Structured synthetic sequence (smoothly correlated latent world states)
+  let base_seq = tensor.randn([seq_len, d_in], 1.0, false)
+
+  # Context encoder weights (trainable)
+  let wc1 = tensor.randn([d_lat, d_in], 0.25, true)
+  let bc1 = tensor.zeros([d_lat], true)
+  let wc2 = tensor.randn([d_lat, d_lat], 0.25, true)
+  let bc2 = tensor.zeros([d_lat], true)
+
+  # Target encoder weights (EMA-updated, stop-gradient!)
+  let wt1 = wc1.detach()
+  let bt1 = bc1.detach()
+  let wt2 = wc2.detach()
+  let bt2 = bc2.detach()
+
+  # Predictor network: predicts masked target latents from pooled context latent + pos embedding
+  let pos_emb = tensor.randn([seq_len, d_lat], 0.15, true)
+  let wp1 = tensor.randn([d_lat, d_lat], 0.25, true)
+  let bp1 = tensor.zeros([d_lat], true)
+  let wp2 = tensor.randn([d_lat, d_lat], 0.25, true)
+  let bp2 = tensor.zeros([d_lat], true)
+
+  let ln_w = tensor.ones([d_lat], false)
+  let ln_b = tensor.zeros([d_lat], false)
+
+  let ctx_params = [wc1, bc1, wc2, bc2]
+  let tgt_params = [wt1, bt1, wt2, bt2]
+  let all_trainable = [wc1, bc1, wc2, bc2, pos_emb, wp1, bp1, wp2, bp2]
+  let opt = optim.adamw(all_trainable, { lr: 0.03, weight_decay: 0.005 })
+
+  let first_loss = 0.0
+  let final_loss = 0.0
+  let final_var = 0.0
+
+  for step in range(60):
+    opt.zero_grad()
+
+    let masks = jepa.mask_blocks(seq_len, 1, 2, 3)
+    let ctx_idx = masks.context_indices
+    let tgt_idx = masks.target_spans[0]
+
+    # Target encoder forward under no_grad with LayerNorm (I-JEPA target normalization)
+    let tgt_all = tensor.no_grad(fn() => nn.layernorm(nn.linear(nn.gelu(nn.linear(base_seq, wt1, bt1)), wt2, bt2), ln_w, ln_b, 0.00001))
+    let tgt_lat = jepa.gather(tgt_all, tgt_idx, 0)
+
+    # Context encoder forward on visible context positions
+    let ctx_in = jepa.gather(base_seq, ctx_idx, 0)
+    let ctx_lat = nn.linear(nn.gelu(nn.linear(ctx_in, wc1, bc1)), wc2, bc2)
+    let ctx_pool = tensor.mean(ctx_lat, 0)
+
+    # Predictor queries masked positions in latent space
+    let tgt_pos = jepa.gather(pos_emb, tgt_idx, 0)
+    let pred_in = tensor.add(tgt_pos, ctx_pool)
+    let pred_lat = nn.linear(nn.gelu(nn.linear(pred_in, wp1, bp1)), wp2, bp2)
+
+    # JEPA latent prediction loss (Smooth-L1 + Cosine) + VICReg anti-collapse regularizer
+    let pred_loss = tensor.add(jepa.smooth_l1_loss(pred_lat, tgt_lat, 0.5), jepa.cosine_loss(pred_lat, tgt_lat))
+    let reg_loss = jepa.vicreg_loss(ctx_lat, 0.5, 0.04, 1.0)
+    let total_loss = tensor.add(pred_loss, reg_loss)
+
+    let lv = pred_loss.item()
+    if step == 0:
+      first_loss = lv
+    final_loss = lv
+    final_var = tensor.var(ctx_lat)
+
+    total_loss.backward()
+    optim.clip_grad_norm(all_trainable, 1.0)
+    opt.step()
+
+    # Exponential Moving Average update of target encoder
+    jepa.ema_update(tgt_params, ctx_params, 0.98)
+
+  return { first_loss: first_loss, final_loss: final_loss, latent_var: final_var }
+
+let res = run_tiny_jepa_training()
+print("Tiny JEPA (EMA+Mask+VICReg): pred_loss {res.first_loss} -> {res.final_loss} | latent_var={res.latent_var}")
+
+test "tiny JEPA lowers latent prediction loss without representation collapse":
+  let r = run_tiny_jepa_training()
+  assert r.final_loss < r.first_loss, "Expected JEPA prediction loss to decrease"
+  assert r.latent_var > 0.1, "Expected non-collapsed latent representations (var > 0.1)"

@@ -6,6 +6,7 @@
 #include "shrimpl/common.h"
 #include "shrimpl/compiler.h"
 #include "shrimpl/config.h"
+#include "shrimpl/contract_codegen.h"
 #include "shrimpl/crypto.h"
 #include "shrimpl/csv.h"
 #include "shrimpl/db.h"
@@ -17,6 +18,7 @@
 #include "shrimpl/lexer.h"
 #include "shrimpl/module.h"
 #include "shrimpl/parser.h"
+#include "shrimpl/platform.h"
 #include "shrimpl/stdlib.h"
 #include "shrimpl/vm.h"
 
@@ -678,7 +680,7 @@ static void test_runtime_sqlite_crud_and_reserved_cols(void) {
 }
 
 static void test_runtime_http_ws_and_mcp_server(void) {
-    setenv("SHRIMPL_ALLOW_PRIVATE_NET", "1", 1);
+    sh_setenv("SHRIMPL_ALLOW_PRIVATE_NET", "1");
 
     const char *src =
         "model Note:\n"
@@ -1011,6 +1013,240 @@ static void test_bytecode_seal_verify_and_gcm(void) {
     free(plain_shrb);
 }
 
+static void test_vm_deep_recursion_and_http_parser(void) {
+    /* Depth 1000 recursion verifies dynamic call frame & operand stack growth past old 256 limit */
+    const char *src =
+        "func sum_down(n):\n"
+        "  if n <= 0:\n"
+        "    return 0\n"
+        "  return n + sum_down(n - 1)\n"
+        "return sum_down(1000)\n";
+    ShModuleGraph g; sh_module_graph_init(&g);
+    ShDiagList diags; sh_diags_init(&diags);
+    ASSERT_TRUE(sh_module_graph_load_memory(&g, "deep.shr", src, strlen(src), &diags), "deep load failed");
+
+    ShConfig cfg; sh_config_init(&cfg);
+    ShVM vm; sh_vm_init(&vm);
+    sh_stdlib_register(&vm, &cfg, NULL);
+    ShCompiledProgram prog;
+    ASSERT_TRUE(sh_compile_graph(&vm, &g, &prog, &diags), "deep compile failed");
+    vm.program = &prog;
+    ShValue out = sh_val_none();
+    ASSERT_TRUE(sh_vm_run_function(&vm, prog.entry_fn, &out), vm.error_msg ? vm.error_msg : "deep run failed");
+    ASSERT_TRUE(out.kind == VAL_INT && out.as.i == 500500, "sum_down(1000) != 500500");
+
+    /* HTTP header parser & configurable body limit check */
+    const char *req = "POST /upload HTTP/1.1\r\nHost: localhost\r\nContent-Length: 2048\r\n\r\n";
+    char meth[16], path[64];
+    size_t cl = 0; bool too_large = false;
+    ASSERT_TRUE(sh_http_parse_request_headers(req, strlen(req), 4096, meth, sizeof(meth), path, sizeof(path), &cl, &too_large),
+                "http header parse valid failed");
+    ASSERT_TRUE(strcmp(meth, "POST") == 0 && strcmp(path, "/upload") == 0 && cl == 2048 && !too_large,
+                "http header parse values mismatch");
+    ASSERT_TRUE(!sh_http_parse_request_headers(req, strlen(req), 1024, meth, sizeof(meth), path, sizeof(path), &cl, &too_large) && too_large,
+                "http header max_body enforcement failed");
+
+    sh_compiled_program_free(&prog);
+    sh_vm_free(&vm);
+    sh_config_free(&cfg);
+    sh_diags_free(&diags);
+    sh_module_graph_free(&g);
+}
+
+/* Compact 64-bit-word EVM stack interpreter for verifying emitted EVM bytecode */
+typedef struct {
+    uint64_t storage[32];
+    uint8_t mem[4096];
+    uint8_t ret[256];
+    size_t ret_len;
+    bool reverted;
+    int logs;
+} MiniEvm;
+
+static bool mini_evm_run(MiniEvm *e, const uint8_t *code, size_t clen,
+                         const uint8_t *calldata, size_t cdlen) {
+    uint64_t stack[128];
+    int sp = 0;
+    size_t pc = 0;
+    e->reverted = false;
+    e->ret_len = 0;
+    memset(e->mem, 0, sizeof(e->mem));
+
+    for (int steps = 0; steps < 10000 && pc < clen; steps++) {
+        uint8_t op = code[pc++];
+        if (op == 0x00) return true; /* STOP */
+        else if (op == 0x01) { uint64_t a = stack[--sp], b = stack[--sp]; stack[sp++] = a + b; }
+        else if (op == 0x02) { uint64_t a = stack[--sp], b = stack[--sp]; stack[sp++] = a * b; }
+        else if (op == 0x03) { uint64_t a = stack[--sp], b = stack[--sp]; stack[sp++] = a - b; }
+        else if (op == 0x04) { uint64_t a = stack[--sp], b = stack[--sp]; stack[sp++] = b ? a / b : 0; }
+        else if (op == 0x06) { uint64_t a = stack[--sp], b = stack[--sp]; stack[sp++] = b ? a % b : 0; }
+        else if (op == 0x10) { uint64_t a = stack[--sp], b = stack[--sp]; stack[sp++] = a < b ? 1 : 0; }
+        else if (op == 0x11) { uint64_t a = stack[--sp], b = stack[--sp]; stack[sp++] = a > b ? 1 : 0; }
+        else if (op == 0x14) { uint64_t a = stack[--sp], b = stack[--sp]; stack[sp++] = a == b ? 1 : 0; }
+        else if (op == 0x15) { stack[sp - 1] = (stack[sp - 1] == 0) ? 1 : 0; }
+        else if (op == 0x16) { uint64_t a = stack[--sp], b = stack[--sp]; stack[sp++] = a & b; }
+        else if (op == 0x17) { uint64_t a = stack[--sp], b = stack[--sp]; stack[sp++] = a | b; }
+        else if (op == 0x18) { uint64_t a = stack[--sp], b = stack[--sp]; stack[sp++] = a ^ b; }
+        else if (op == 0x1C) {
+            /* SHR: shift, value -> value >> shift (handle 224-bit selector shift on 32-byte word) */
+            uint64_t sh = stack[--sp], val = stack[--sp];
+            stack[sp++] = (sh >= 64) ? (val >> (sh % 64)) : (val >> sh);
+        }
+        else if (op == 0x35) {
+            /* CALLDATALOAD: if offset==0 and followed by PUSH1 224 SHR, load first 4 bytes in high bits or low bits */
+            uint64_t off = stack[--sp];
+            if (off == 0 && pc + 2 < clen && code[pc] == 0x60 && code[pc + 1] == 224 && code[pc + 2] == 0x1C) {
+                uint64_t sel = 0;
+                for (size_t i = 0; i < 4; i++) sel = (sel << 8) | (i < cdlen ? calldata[i] : 0);
+                stack[sp++] = sel;
+                pc += 3; /* consumed PUSH1 224 SHR */
+            } else {
+                uint64_t v = 0;
+                for (size_t i = 24; i < 32; i++) {
+                    size_t idx = (size_t)off + i;
+                    v = (v << 8) | (idx < cdlen ? calldata[idx] : 0);
+                }
+                stack[sp++] = v;
+            }
+        }
+        else if (op == 0x39) {
+            uint64_t dst = stack[--sp], src = stack[--sp], len = stack[--sp];
+            for (size_t i = 0; i < len && dst + i < sizeof(e->mem); i++) {
+                e->mem[dst + i] = (src + i < clen) ? code[src + i] : 0;
+            }
+        }
+        else if (op == 0x50) { sp--; }
+        else if (op == 0x51) {
+            uint64_t off = stack[--sp], v = 0;
+            for (size_t i = 24; i < 32; i++) v = (v << 8) | e->mem[off + i];
+            stack[sp++] = v;
+        }
+        else if (op == 0x52) {
+            uint64_t off = stack[--sp], v = stack[--sp];
+            memset(e->mem + off, 0, 32);
+            for (int i = 7; i >= 0; i--) { e->mem[off + 24 + (size_t)i] = (uint8_t)(v & 0xFF); v >>= 8; }
+        }
+        else if (op == 0x54) { uint64_t sl = stack[--sp]; stack[sp++] = sl < 32 ? e->storage[sl] : 0; }
+        else if (op == 0x55) { uint64_t sl = stack[--sp], v = stack[--sp]; if (sl < 32) e->storage[sl] = v; }
+        else if (op == 0x56) { pc = (size_t)stack[--sp]; }
+        else if (op == 0x57) { uint64_t dest = stack[--sp], cond = stack[--sp]; if (cond != 0) pc = (size_t)dest; }
+        else if (op == 0x5B) { /* JUMPDEST */ }
+        else if (op >= 0x60 && op <= 0x7F) {
+            int n = (int)(op - 0x60) + 1;
+            uint64_t v = 0;
+            for (int i = 0; i < n && pc < clen; i++) v = (v << 8) | code[pc++];
+            stack[sp++] = v;
+        }
+        else if (op >= 0x80 && op <= 0x8F) { int d = (int)(op - 0x80) + 1; uint64_t v = stack[sp - d]; stack[sp++] = v; }
+        else if (op >= 0x90 && op <= 0x9F) {
+            int d = (int)(op - 0x90) + 1;
+            uint64_t tmp = stack[sp - 1];
+            stack[sp - 1] = stack[sp - 1 - d];
+            stack[sp - 1 - d] = tmp;
+        }
+        else if (op == 0xA1) { sp -= 3; e->logs++; }
+        else if (op == 0xF3) {
+            uint64_t off = stack[--sp], len = stack[--sp];
+            e->ret_len = len < sizeof(e->ret) ? (size_t)len : sizeof(e->ret);
+            memcpy(e->ret, e->mem + off, e->ret_len);
+            return true;
+        }
+        else if (op == 0xFD) { e->reverted = true; return false; }
+        else { e->reverted = true; return false; }
+    }
+    return true;
+}
+
+static void encode_evm_call(const char *sig, bool has_arg, uint64_t arg, uint8_t out[36], size_t *out_len) {
+    uint8_t h[32];
+    sh_keccak256((const uint8_t *)sig, strlen(sig), h);
+    memcpy(out, h, 4);
+    if (has_arg) {
+        memset(out + 4, 0, 32);
+        for (int i = 7; i >= 0; i--) { out[4 + 24 + (size_t)i] = (uint8_t)(arg & 0xFF); arg >>= 8; }
+        *out_len = 36;
+    } else {
+        *out_len = 4;
+    }
+}
+
+static void test_keccak256_and_evm_solana_contract_codegen(void) {
+    /* 1. Official Ethereum Keccak-256 test vectors */
+    char hex[65];
+    sh_keccak256_hex((const uint8_t *)"", 0, hex);
+    ASSERT_TRUE(strcmp(hex, "c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470") == 0,
+                "keccak256('') vector mismatch");
+    const char *sig = "transfer(address,uint256)";
+    sh_keccak256_hex((const uint8_t *)sig, strlen(sig), hex);
+    ASSERT_TRUE(strncmp(hex, "a9059cbb", 8) == 0, "keccak256 transfer selector mismatch");
+
+    /* 2. Compile a real Shrimpl contract to EVM bytecode + ABI + Solana SBF C */
+    const char *src =
+        "contract MiniVault:\n"
+        "  state:\n"
+        "    total: int = 10\n"
+        "  event Deposited(amount: int)\n"
+        "  action deposit(amount: int):\n"
+        "    require amount > 0, \"pos\"\n"
+        "    self.total += amount\n"
+        "    emit Deposited(amount)\n"
+        "  action withdraw(amount: int):\n"
+        "    require amount > 0, \"pos\"\n"
+        "    self.total -= amount\n"
+        "  view balance() -> int:\n"
+        "    return self.total\n";
+    ShStrBuf tmp_path;
+    sh_sb_init(&tmp_path);
+    sh_sb_printf(&tmp_path, "%s/shrimpl_evm_test.shr", sh_temp_dir());
+    const char *tmp_shr = tmp_path.data;
+    ASSERT_TRUE(sh_write_file(tmp_shr, src, strlen(src)), "write temp contract failed");
+
+    uint8_t *creation = NULL, *runtime = NULL;
+    size_t clen = 0, rlen = 0;
+    char *abi = NULL, *err = NULL;
+    ASSERT_TRUE(sh_contract_compile_evm(tmp_shr, "MiniVault", &creation, &clen, &runtime, &rlen, &abi, &err),
+                err ? err : "evm compile failed");
+    ASSERT_TRUE(clen > rlen && rlen > 20 && abi && strstr(abi, "\"deposit\"") != NULL, "invalid EVM output");
+
+    /* 3. Deploy & execute emitted EVM creation + runtime bytecode! */
+    MiniEvm evm;
+    memset(&evm, 0, sizeof(evm));
+    ASSERT_TRUE(mini_evm_run(&evm, creation, clen, NULL, 0), "EVM creation initcode reverted");
+    ASSERT_TRUE(evm.ret_len == rlen && memcmp(evm.ret, runtime, rlen) == 0, "EVM creation did not return runtime bytecode");
+    ASSERT_TRUE(evm.storage[0] == 10, "EVM constructor default state total != 10");
+
+    uint8_t cd[36]; size_t cdlen = 0;
+    encode_evm_call("deposit(uint256)", true, 100, cd, &cdlen);
+    ASSERT_TRUE(mini_evm_run(&evm, runtime, rlen, cd, cdlen), "EVM deposit(100) reverted");
+    ASSERT_TRUE(evm.storage[0] == 110 && evm.logs == 1, "EVM deposit state/log mismatch");
+
+    encode_evm_call("withdraw(uint256)", true, 35, cd, &cdlen);
+    ASSERT_TRUE(mini_evm_run(&evm, runtime, rlen, cd, cdlen), "EVM withdraw(35) reverted");
+    ASSERT_TRUE(evm.storage[0] == 75, "EVM withdraw state != 75");
+
+    encode_evm_call("balance()", false, 0, cd, &cdlen);
+    ASSERT_TRUE(mini_evm_run(&evm, runtime, rlen, cd, cdlen) && evm.ret_len == 32, "EVM balance() failed");
+    uint64_t bal = 0;
+    for (size_t i = 24; i < 32; i++) bal = (bal << 8) | evm.ret[i];
+    ASSERT_TRUE(bal == 75, "EVM balance() != 75");
+
+    /* Underflow must REVERT! */
+    encode_evm_call("withdraw(uint256)", true, 999, cd, &cdlen);
+    ASSERT_TRUE(!mini_evm_run(&evm, runtime, rlen, cd, cdlen) && evm.reverted, "EVM underflow did not REVERT");
+    ASSERT_TRUE(evm.storage[0] == 75, "EVM storage modified on underflow revert");
+
+    free(creation); free(runtime); free(abi); free(err);
+
+    /* 4. Compile same contract to Solana SBF C */
+    char *sol_c = NULL;
+    ASSERT_TRUE(sh_contract_compile_solana_c(tmp_shr, "MiniVault", &sol_c, &err), err ? err : "solana-c compile failed");
+    ASSERT_TRUE(sol_c && strstr(sol_c, "extern uint64_t entrypoint") != NULL &&
+                strstr(sol_c, "MiniVaultState") != NULL, "Solana SBF C missing entrypoint/state");
+    free(sol_c); free(err);
+    remove(tmp_shr);
+    sh_sb_free(&tmp_path);
+}
+
 int main(void) {
     RUN_TEST(test_json_roundtrip_and_canonical);
     RUN_TEST(test_json_schema);
@@ -1028,6 +1264,8 @@ int main(void) {
     RUN_TEST(test_runtime_http_ws_and_mcp_server);
     RUN_TEST(test_runtime_spawn_channel_and_plugins);
     RUN_TEST(test_bytecode_seal_verify_and_gcm);
+    RUN_TEST(test_vm_deep_recursion_and_http_parser);
+    RUN_TEST(test_keccak256_and_evm_solana_contract_codegen);
 
     printf("Shrimpl 2.0 Test Suite: %d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;

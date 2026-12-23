@@ -5,6 +5,12 @@
 #define SHRIMPL_RUNNER_H
 
 #include "shrimpl/common.h"
+#include "shrimpl/value.h"
+
+typedef struct {
+    const char *name;
+    ShNativeFn fn;
+} ShAotOverride;
 
 int sh_cmd_run(const char *file, int script_argc, const char *const *script_argv);
 int sh_cmd_run_ex(const char *file, const char *key_opt, const char *verify_pub_opt,
@@ -23,6 +29,9 @@ int sh_cmd_build_native(const char *self_exe, const char *file, const char *out_
 /* Entry point used by self-bundled executables and AOT native binaries. */
 int sh_run_embedded_payload(const uint8_t *payload, size_t payload_len, bool is_sealed,
                             int argc, const char *const *argv);
+int sh_run_embedded_payload_with_aot(const uint8_t *payload, size_t payload_len, bool is_sealed,
+                                     const ShAotOverride *overrides, size_t override_count,
+                                     int argc, const char *const *argv);
 
 int sh_cmd_check(const char *file, bool as_json);
 int sh_cmd_test(int file_count, const char *const *files, bool as_json);

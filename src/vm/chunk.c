@@ -11,6 +11,10 @@ void sh_chunk_free(ShChunk *c) {
     free(c->code);
     free(c->spans);
     free(c->consts);
+    for (size_t i = 0; i < c->local_count; i++) {
+        free(c->locals[i].name);
+    }
+    free(c->locals);
     memset(c, 0, sizeof(*c));
 }
 
@@ -35,6 +39,26 @@ void sh_chunk_write_u16(ShChunk *c, uint16_t val, ShSpan span) {
 uint16_t sh_chunk_add_const(ShChunk *c, ShValue val) {
     SH_DA_PUSH(c->consts, c->const_count, c->const_cap, val);
     return (uint16_t)(c->const_count - 1);
+}
+
+void sh_chunk_record_local(ShChunk *c, uint16_t slot, const char *name, size_t start_pc) {
+    if (!c || !name || !name[0]) return;
+    ShLocalDebug ld;
+    ld.slot = slot;
+    ld.start_pc = start_pc;
+    ld.end_pc = 0;
+    ld.name = sh_strdup(name);
+    SH_DA_PUSH(c->locals, c->local_count, c->local_cap, ld);
+}
+
+void sh_chunk_close_local(ShChunk *c, uint16_t slot, size_t end_pc) {
+    if (!c) return;
+    for (size_t i = c->local_count; i > 0; i--) {
+        if (c->locals[i - 1].slot == slot && c->locals[i - 1].end_pc == 0) {
+            c->locals[i - 1].end_pc = end_pc > 0 ? end_pc : 1;
+            break;
+        }
+    }
 }
 
 static uint16_t read_u16_at(const ShChunk *c, size_t off) {
