@@ -105,15 +105,15 @@ jobs:
 
       - uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW64
+          msystem: UCRT64
           update: true
           install: >-
-            mingw-w64-x86_64-gcc
-            mingw-w64-x86_64-sqlite3
-            mingw-w64-x86_64-openssl
-            mingw-w64-x86_64-make
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-sqlite3
+            mingw-w64-ucrt-x86_64-openssl
+            mingw-w64-ucrt-x86_64-make
 
-      - name: Build Windows x86_64 binaries (MinGW64 + SQLite + OpenSSL + Winsock2)
+      - name: Build Windows x86_64 binaries (UCRT64 + SQLite + OpenSSL + Winsock2)
         run: |
           mkdir -p bin
           gcc -std=c11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -D__USE_MINGW_ANSI_STDIO=1 -Iinclude \

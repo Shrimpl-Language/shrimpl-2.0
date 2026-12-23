@@ -902,6 +902,14 @@ static void test_runtime_spawn_channel_and_plugins(void) {
     sh_module_graph_free(&g);
 }
 
+static bool bytes_contains(const uint8_t *hay, size_t hlen, const char *needle, size_t nlen) {
+    if (!hay || !needle || nlen == 0 || nlen > hlen) return false;
+    for (size_t i = 0; i + nlen <= hlen; i++) {
+        if (memcmp(hay + i, needle, nlen) == 0) return true;
+    }
+    return false;
+}
+
 static void test_bytecode_seal_verify_and_gcm(void) {
     /* 1. Direct AES-256-GCM round-trip + tamper rejection */
 #ifdef SHRIMPL_HAVE_TLS
@@ -956,7 +964,7 @@ static void test_bytecode_seal_verify_and_gcm(void) {
     sh_module_graph_free(&g);
 
     /* Ensure stripped comment text does NOT exist in .shrb */
-    ASSERT_TRUE(memmem(shrb, shrb_len, "sensitive comment", 17) == NULL, "comment leaked into .shrb");
+    ASSERT_TRUE(!bytes_contains(shrb, shrb_len, "sensitive comment", 17), "comment leaked into .shrb");
 
     uint8_t pub[32], priv[32];
     ASSERT_TRUE(sh_ed25519_keygen(pub, priv), "ed25519 keygen failed");
@@ -967,7 +975,7 @@ static void test_bytecode_seal_verify_and_gcm(void) {
     free(shrb);
 
     /* Ensure plaintext string literals are completely encrypted inside .shre */
-    ASSERT_TRUE(memmem(shre, shre_len, "MiniVault", 9) == NULL, "plaintext leaked into .shre");
+    ASSERT_TRUE(!bytes_contains(shre, shre_len, "MiniVault", 9), "plaintext leaked into .shre");
 
     /* Verify signature WITHOUT needing decryption key */
     uint8_t signer[32];
