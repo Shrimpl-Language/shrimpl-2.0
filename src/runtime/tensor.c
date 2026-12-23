@@ -291,9 +291,11 @@ static bool any_requires_grad(ShVM *vm, ShObjTensor *a, ShObjTensor *b, ShObjTen
 }
 
 static bool extract_double(ShVM *vm, ShValue v, const char *fn, double *out) {
+    *out = 0.0;
     if (v.kind == VAL_INT) { *out = (double)v.as.i; return true; }
     if (v.kind == VAL_FLOAT) { *out = v.as.f; return true; }
-    return sh_vm_runtime_error(vm, "type", "%s expects a number", fn);
+    sh_vm_runtime_error(vm, "type", "%s expects a number", fn);
+    return false;
 }
 
 static ShObjTensor *require_tensor(ShVM *vm, ShValue v, const char *fn) {

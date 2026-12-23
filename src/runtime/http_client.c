@@ -497,7 +497,7 @@ ShWsConn *sh_ws_connect(const char *url, const ShJson *headers_obj, int timeout_
 }
 
 bool sh_ws_send(ShWsConn *ws, const char *data, size_t len, bool is_binary, char **out_err) {
-    if (!ws || ws->closed || ws->st.fd < 0) {
+    if (!ws || ws->closed || ws->st.fd == SH_INVALID_SOCKET) {
         if (out_err) *out_err = sh_strdup("WebSocket is closed");
         return false;
     }
@@ -546,7 +546,7 @@ bool sh_ws_recv(ShWsConn *ws, char **out_data, size_t *out_len, bool *out_closed
     *out_data = NULL;
     *out_len = 0;
     if (out_closed) *out_closed = false;
-    if (!ws || ws->closed || ws->st.fd < 0) {
+    if (!ws || ws->closed || ws->st.fd == SH_INVALID_SOCKET) {
         if (out_closed) *out_closed = true;
         return true;
     }
@@ -618,7 +618,7 @@ bool sh_ws_recv(ShWsConn *ws, char **out_data, size_t *out_len, bool *out_closed
 
 void sh_ws_close(ShWsConn *ws) {
     if (!ws || ws->closed) return;
-    if (ws->st.fd >= 0) {
+    if (ws->st.fd != SH_INVALID_SOCKET) {
         uint8_t close_frame[6] = {0x88, ws->is_client ? 0x80 : 0x00, 0, 0, 0, 0};
         stream_write_all(&ws->st, close_frame, ws->is_client ? 6 : 2);
     }

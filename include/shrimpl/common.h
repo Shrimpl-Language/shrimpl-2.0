@@ -71,7 +71,9 @@ void sh_sb_push(ShStrBuf *sb, char c);
 void sh_sb_append_len(ShStrBuf *sb, const char *s, size_t n);
 void sh_sb_append(ShStrBuf *sb, const char *s);
 void sh_sb_printf(ShStrBuf *sb, const char *fmt, ...)
-#if defined(__GNUC__) || defined(__clang__)
+#if defined(__MINGW32__)
+    __attribute__((format(gnu_printf, 2, 3)))
+#elif defined(__GNUC__) || defined(__clang__)
     __attribute__((format(printf, 2, 3)))
 #endif
 ;

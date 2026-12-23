@@ -137,7 +137,9 @@ void sh_vm_module_add_native(ShVM *vm, ShObjMap *exports, const char *name, ShNa
 
 /* Runtime error raising */
 bool sh_vm_runtime_error(ShVM *vm, const char *kind, const char *fmt, ...)
-#if defined(__GNUC__) || defined(__clang__)
+#if defined(__MINGW32__)
+    __attribute__((format(gnu_printf, 3, 4)))
+#elif defined(__GNUC__) || defined(__clang__)
     __attribute__((format(printf, 3, 4)))
 #endif
 ;

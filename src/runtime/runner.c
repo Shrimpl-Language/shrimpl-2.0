@@ -764,16 +764,29 @@ int sh_cmd_mcp_stdio(const char *file) {
         sh_sb_clear(&log_cap);
     }
 
-    /* Read newline-delimited JSON-RPC 2.0 requests from stdin */
-    char *line = NULL;
-    size_t cap = 0;
-    ssize_t nread;
-    while ((nread = getline(&line, &cap, stdin)) != -1) {
-        while (nread > 0 && (line[nread - 1] == '\n' || line[nread - 1] == '\r')) line[--nread] = '\0';
-        if (nread == 0) continue;
+    /* Read newline-delimited JSON-RPC 2.0 requests from stdin (portable C11) */
+    ShStrBuf line_buf;
+    sh_sb_init(&line_buf);
+    char chunk[4096];
+    for (;;) {
+        sh_sb_clear(&line_buf);
+        bool got_any = false;
+        while (fgets(chunk, sizeof(chunk), stdin) != NULL) {
+            got_any = true;
+            size_t clen = strlen(chunk);
+            sh_sb_append_len(&line_buf, chunk, clen);
+            if (clen > 0 && chunk[clen - 1] == '\n') break;
+        }
+        if (!got_any && line_buf.len == 0) break;
+
+        while (line_buf.len > 0 &&
+               (line_buf.data[line_buf.len - 1] == '\n' || line_buf.data[line_buf.len - 1] == '\r')) {
+            line_buf.data[--line_buf.len] = '\0';
+        }
+        if (line_buf.len == 0) continue;
 
         char *perr = NULL;
-        ShJson *req = sh_json_parse(line, (size_t)nread, &perr);
+        ShJson *req = sh_json_parse(line_buf.data, line_buf.len, &perr);
         if (!req) {
             fprintf(stderr, "[shrimpl-mcp] parse error: %s\n", perr ? perr : "invalid json");
             free(perr);
@@ -795,7 +808,7 @@ int sh_cmd_mcp_stdio(const char *file) {
             free(s);
         }
     }
-    free(line);
+    sh_sb_free(&line_buf);
     sh_sb_free(&log_cap);
     sh_compiled_program_free(&prog);
     sh_vm_free(&vm);
