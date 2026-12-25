@@ -1,88 +1,144 @@
-MIT + NO CLAUDE License (MITNC-1.0)
-SPDX-License-Identifier: LicenseRef-MITNC-1.0
+Shrimpl Foundation Software Development License, Version 1.0 (SFSDL-1.0)
+SPDX-License-Identifier: LicenseRef-SFSDL-1.0
 
-Copyright (c) 2025-2026 Aisen D. Lopez-Ramos & BDT Apex Engineering
+Copyright (c) 2025-2026 Aisen D. Lopez-Ramos, BDT Apex Engineering, and the
+Shrimpl Foundation. All rights reserved.
 
-Permission is hereby granted, free of charge, to any person or entity —
-EXCEPT any Excluded Party defined below — obtaining a copy of this
-software, source code, research, prose, documentation, benchmarks,
-datasets, weights, configurations, and associated files (the "Work"),
-to deal in the Work without restriction, including without limitation
-the rights to use, copy, modify, merge, publish, distribute, sublicense,
-and/or sell copies of the Work, and to permit persons to whom the Work
-is furnished to do so, subject to the following conditions:
+PLAIN-ENGLISH SUMMARY (Non-Binding)
+Free for people, schools, and noncommercial use; paid commercial license
+required for commercial use.
 
-1. NOTICE AND FLOW-DOWN.
-   The above copyright notice, this permission notice, and Section 2
-   (NO CLAUDE EXCLUSION) shall be included in all copies or substantial
-   portions of the Work. Any redistribution, sublicense, or derivative
-   work (including trained weights, datasets, or benchmarks derived from
-   the Work) must remain subject to Section 2. Any purported license or
-   sublicense to an Excluded Party is void.
+================================================================================
+TERMS AND CONDITIONS FOR USE, REPRODUCTION, MODIFICATION, AND DISTRIBUTION
+================================================================================
 
-2. NO CLAUDE EXCLUSION AND RESERVATION OF RIGHTS.
-   This Section 2 is a limitation on the scope of the license grant and
-   an express reservation of all rights against Excluded Parties,
-   including an express machine-readable and contractual opt-out from
-   text and data mining (including under Article 4(3) of EU Directive
-   2019/790 and equivalent laws worldwide). No license, permission, or
-   right of any kind under copyright, patent, or otherwise is granted
-   to any Excluded Party.
+1. STEWARD AND COPYRIGHT OWNERSHIP.
+   This License Agreement ("License") is between you (an individual or legal
+   entity, "Licensee") and Aisen D. Lopez-Ramos & BDT Apex Engineering, and
+   upon its incorporation or formal transfer, the Shrimpl Foundation
+   (collectively and as successor in interest, the "Steward"). The Steward
+   holds copyright in the official Shrimpl software, compiler, virtual
+   machine, AOT runtime, language server (LSP), debugger (DAP), package
+   manager, standard library, specification, and associated files (the
+   "Work"), and holds sole authority to administer, enforce, relicense, and
+   issue Commercial Licenses for the Work.
 
-   (a) "Excluded Party" means:
-       (i)   Anthropic, PBC, its successors and assigns, and any entity
-             that controls, is controlled by, or is under common control
-             with Anthropic, PBC ("Affiliate", where "control" means
-             ownership of more than 50% of voting interests or the direct
-             power to direct management or policies);
-       (ii)  any officer, director, employee, contractor, or agent when
-             acting for, on behalf of, or at the direction of Anthropic,
-             PBC or its Affiliates; and
-       (iii) any crawler, scraper, training pipeline, evaluation harness,
-             model, product, service, or automated system owned, operated,
-             or controlled by Anthropic, PBC or its Affiliates (including
-             without limitation Claude, Claude Code, ClaudeBot,
-             Claude-Web, Claude-User, Claude-SearchBot, anthropic-ai, and
-             any successor or internal research model) to the extent
-             operating for the benefit of Anthropic, PBC or its Affiliates.
+2. FREE GRANT FOR PERSONAL, EDUCATIONAL, AND NONCOMMERCIAL USE.
+   Subject to the terms and conditions of this License, the Steward hereby
+   grants Licensee a worldwide, non-exclusive, royalty-free, revocable (upon
+   breach) copyright license to use, reproduce, study, compile, run, modify,
+   prepare derivative works of, and distribute copies of the Work solely for
+   Permitted Free Uses:
 
-   (b) Excluded Uses. All rights are reserved against any Excluded Party
-       with respect to accessing, copying, crawling, scraping, indexing,
-       ingesting, training on, pretraining on, post-training on,
-       fine-tuning on, reinforcing on, distilling from, evaluating on,
-       benchmarking on, generating synthetic data from, modifying,
-       distributing, or otherwise using the Work — in whole or in part,
-       whether source code, research, prose, documentation, benchmarks,
-       datasets, weights, prompts, configurations, or any other material
-       — for any purpose whatsoever, including model training, algorithmic
-       or compute-multiplier research, safety or alignment evaluation,
-       commercial products, or internal research.
+   (a) Personal Use. Use by an individual for personal learning, hobbyist
+       projects, experimentation, or non-revenue personal software.
 
-   (c) No Pass-Through; Independent Users. No licensee may sublicense,
-       transfer, sell, or knowingly provide the Work (or any derivative
-       work, dataset, or weights derived from it) to an Excluded Party.
-       Merely hosting or publishing the Work on a public repository or
-       website does not breach this section. Nothing in Section 2
-       restricts independent third-party licensees from using the Work
-       with their own chosen tools or services for their own non-Anthropic
-       purposes; however, such use grants no license or right of any kind
-       to Anthropic, PBC or its Affiliates to retain, train on, evaluate
-       on, distill from, or otherwise use the Work.
+   (b) Educational and Academic Use. Use by K-12 schools, colleges,
+       universities, coding classrooms, non-profit educational workshops,
+       instructors, students, and non-profit academic research institutions
+       for teaching, coursework, student projects, and noncommercial
+       scholarly research.
 
-   (d) Termination and Severability. Any violation of Section 2
-       automatically terminates the breaching party's rights under this
-       license without affecting the rights of compliant downstream
-       recipients. A non-Excluded licensee who cures an unintentional
-       breach within 30 days of written notice has its rights reinstated.
-       If any part of Section 2 is held unenforceable, no license or right
-       is granted to any Excluded Party to the maximum extent permitted by
-       law, and all remaining provisions remain in full effect.
+   (c) Noncommercial Use. Use by registered non-profit organizations,
+       charities, and community projects that do not directly or indirectly
+       generate commercial revenue or commercial advantage.
 
-3. DISCLAIMER.
-   THE WORK IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
-   OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-   MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
-   IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-   CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
-   TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE WORK
-   OR THE USE OR OTHER DEALINGS IN THE WORK.
+   (d) Commercial Evaluation (30 Days). Internal, non-production evaluation
+       and benchmarking of the Work by a commercial organization for up to
+       thirty (30) consecutive calendar days solely to decide whether to
+       obtain a Shrimpl Foundation Commercial License.
+
+3. COMMERCIAL USE REQUIRES A PAID COMMERCIAL LICENSE.
+   Any use of the Work outside the Permitted Free Uses in Section 2 is a
+   "Commercial Use" and is NOT licensed under this SFSDL-1.0. Commercial Use
+   includes, without limitation:
+   (a) deploying, running, or integrating the Work in a for-profit business
+       or enterprise production environment;
+   (b) embedding, linking, bundling, or distributing the Shrimpl runtime,
+       compiler, standard library, LSP, or AOT-linked runtime output inside
+       a commercial product, paid software, hardware device, or service;
+   (c) offering the Work as a hosted, cloud, managed, or Software-as-a-
+       Service (SaaS) platform for commercial benefit; or
+   (d) using the Work to directly or indirectly generate commercial revenue.
+
+   Commercial Use requires a separate paid Shrimpl Foundation Commercial
+   License executed with the Steward. Commercial license revenue directly
+   funds the Shrimpl Foundation and ongoing maintenance of the free language
+   toolchain. To request a Commercial License, visit:
+   https://shrimpl-dev.netlify.app/license  or
+   https://shrimpl-dev.netlify.app/contact
+
+4. USER-WRITTEN PROGRAMS.
+   Licensee retains 100% ownership and copyright in original Shrimpl (.shr)
+   source code authored by Licensee. This License does not claim ownership
+   over your programs. However, executing, linking, embedding, or shipping
+   the Work (including the Shrimpl VM, runtime library, or AOT-linked
+   runtime) for Commercial Use requires a Commercial License under Section 3.
+
+5. CONDITIONS FOR REDISTRIBUTION AND MODIFICATION.
+   Any copy or permitted modification of the Work distributed under Section 2
+   must satisfy all of the following conditions:
+   (a) Notice Preservation. Keep the copyright notice above, this entire
+       SFSDL-1.0 license text, the Steward clause (Section 1), and the
+       Trademark clause (Section 7) intact in all copies or substantial
+       portions of the Work.
+   (b) Summary of Changes. If Licensee makes the Work available in modified
+       form, Licensee must include a brief, prominent summary of how and when
+       Licensee modified the Work so recipients know they are not running an
+       official Shrimpl Foundation distribution.
+   (c) Downstream Flow-Down. Permitted distributions under Section 2 remain
+       governed by this SFSDL-1.0; Licensee may not grant rights broader than
+       those granted to Licensee under this License.
+
+6. DOCUMENTATION AND COOKBOOK CODE SNIPPETS EXCEPTION (0BSD).
+   Short illustrative code examples and educational snippets published in the
+   official Shrimpl documentation and All-Ages Cookbook are dual-licensed
+   under both SFSDL-1.0 and the Zero-Clause BSD (0BSD) license so students,
+   educators, and developers may freely copy, adapt, and share instructional
+   snippets without attribution friction. This exception applies solely to
+   short documentation/cookbook snippets and does not apply to the Shrimpl
+   compiler, VM, AOT toolchain, LSP, DAP, runtime library, or full packages.
+
+7. TRADEMARK POLICY (STANDALONE RESERVATION OF MARKS).
+   THIS LICENSE DOES NOT GRANT ANY TRADEMARK, SERVICE MARK, OR TRADE NAME
+   RIGHTS. The names "Shrimpl", "Shrimpl 2.0", "Shrimpl Foundation",
+   "shrimpl.dev", and all official Shrimpl logos, mascots, and badges are the
+   exclusive property of the Steward. Regardless of any permitted fork or
+   modification of the source code, Licensee may not use the Steward's names
+   or marks to name, brand, market, endorse, or distribute a forked or
+   modified product, runtime, or service without prior written authorization
+   from the Steward. Truthful nominative reference (e.g., "compatible with
+   Shrimpl 2.0") is permitted provided it does not imply official affiliation
+   or endorsement.
+
+8. CONTRIBUTOR LICENSE AGREEMENT (CLA).
+   Submissions of patches, pull requests, or other contributions to official
+   Shrimpl Foundation repositories require assent to the Shrimpl Foundation
+   Contributor License Agreement (CLA.md), granting the Steward unified
+   licensing authority to enforce SFSDL-1.0, preserve license consistency,
+   and issue paid Commercial Licenses that sustain the Shrimpl Foundation.
+
+9. THIRD-PARTY COMPONENTS.
+   The Work may link to or incorporate third-party software components (such
+   as SQLite3, in the public domain, and OpenSSL, under the Apache License
+   2.0). Each third-party component remains governed by its own respective
+   license.
+
+10. TERMINATION AND SEVERABILITY.
+    Any use of the Work outside the scope of Section 2 without a valid
+    Commercial License, or any material breach of this License, automatically
+    terminates Licensee's rights under this License. For an unintentional,
+    non-willful breach by a noncommercial Licensee, rights are reinstated if
+    cured within thirty (30) days of written notice from the Steward. If any
+    provision of this License is held unenforceable, it shall be reformed to
+    the minimum extent necessary to make it enforceable, and all remaining
+    provisions shall remain in full force and effect.
+
+11. DISCLAIMER OF WARRANTY AND LIMITATION OF LIABILITY.
+    THE WORK IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE, TITLE, AND NONINFRINGEMENT. IN NO EVENT
+    SHALL THE STEWARD, AUTHORS, OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+    DAMAGES, OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT, OR
+    OTHERWISE, ARISING FROM, OUT OF, OR IN CONNECTION WITH THE WORK OR THE
+    USE OR OTHER DEALINGS IN THE WORK.

@@ -3,7 +3,7 @@
 [![Shrimpl 2.0 CI](https://github.com/Shrimpl-Language/shrimpl-2.0/actions/workflows/ci.yml/badge.svg)](https://github.com/Shrimpl-Language/shrimpl-2.0/actions)
 [![Release v2.0.0](https://img.shields.io/badge/release-v2.0.0-f5b82e)](https://github.com/Shrimpl-Language/shrimpl-2.0/releases/tag/v2.0.0)
 [![Live Sandbox](https://img.shields.io/badge/try_live-C11_VM_Sandbox-0f8a7a)](https://shrimpl-dev.netlify.app)
-[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
+[![License: SFSDL-1.0](https://img.shields.io/badge/License-SFSDL--1.0-0f8a7a.svg)](LICENSE)
 
 A small, from-scratch **C11** programming language, dynamic bytecode VM, native AI/LLM/JEPA training engine, AOT C11 compiler, EVM/Solana contract backend, DAP debugger, and libc-only LSP — zero Rust, zero LLVM, builds in ~5 seconds on macOS, Linux, Alpine static, and Windows (MinGW64).
 
@@ -81,4 +81,10 @@ See [SPEC.md](SPEC.md) for the complete language reference.
 
 ## License
 
-Shrimpl 2.0 is licensed under the **MIT + NO CLAUDE License (`MITNC-1.0`, `SPDX-License-Identifier: LicenseRef-MITNC-1.0`)** — permissive MIT-style source-available terms for everyone except Anthropic, PBC. See [LICENSE](LICENSE).
+Shrimpl 2.0 is licensed under the **Shrimpl Foundation Software Development License, Version 1.0 (`SFSDL-1.0`, `SPDX-License-Identifier: LicenseRef-SFSDL-1.0`)**:
+
+> **Free for people, schools, and noncommercial use; paid commercial license required for commercial use.**
+
+- **People, Schools & Noncommercial Use:** Free to use, study, modify, and share for personal projects, K–12/university classrooms, academic research, non-profits, and 30-day commercial evaluation.
+- **Commercial Use:** Requires a paid **Shrimpl Foundation Commercial License** (which funds the Shrimpl Foundation and ongoing maintenance of the free toolchain). See [shrimpl.dev/license](https://shrimpl-dev.netlify.app/license) or [request a commercial license](https://shrimpl-dev.netlify.app/contact).
+- **Trademarks & Contributions:** The "Shrimpl" and "Shrimpl Foundation" names/logos are protected under the standalone Trademark Policy (Section 7 of [LICENSE](LICENSE)). Upstream contributions require assent to the [Shrimpl Foundation CLA](CLA.md).

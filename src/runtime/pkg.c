@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-MITNC-1.0
+// SPDX-License-Identifier: LicenseRef-SFSDL-1.0
 // Copyright (c) 2025-2026 Aisen D. Lopez-Ramos & BDT Apex Engineering
 
 #include "shrimpl/pkg.h"
@@ -166,7 +166,7 @@ static bool manifest_save(const ShManifest *m, const char *path) {
                  m->description ? m->description : "A Shrimpl 2.0 package",
                  m->author ? m->author : "developer",
                  m->category ? m->category : "Utilities",
-                 m->license ? m->license : "MITNC-1.0",
+                 m->license ? m->license : "SFSDL-1.0",
                  m->entry ? m->entry : "main.shr");
     for (size_t i = 0; i < m->dep_count; i++) {
         sh_sb_printf(&sb, "%s = \"%s\"\n", m->dep_names[i], m->dep_versions[i]);
@@ -319,7 +319,7 @@ int sh_cmd_pkg_init(const char *name_opt) {
     m.description = sh_strdup("A sovereign Shrimpl 2.0 project");
     m.author = sh_strdup("developer");
     m.category = sh_strdup("Utilities");
-    m.license = sh_strdup("MITNC-1.0");
+    m.license = sh_strdup("SFSDL-1.0");
     m.entry = sh_strdup("main.shr");
     bool ok = manifest_save(&m, "shrimpl.toml");
     manifest_free(&m);
@@ -329,7 +329,7 @@ int sh_cmd_pkg_init(const char *name_opt) {
     }
     if (!sh_path_exists("main.shr")) {
         const char *starter =
-            "# SPDX-License-Identifier: LicenseRef-MITNC-1.0\n"
+            "# SPDX-License-Identifier: LicenseRef-SFSDL-1.0\n"
             "print(\"Hello from Shrimpl 2.0!\")\n";
         sh_write_file("main.shr", starter, strlen(starter));
     }
@@ -344,7 +344,7 @@ int sh_cmd_pkg_install(const char *pkg_opt, const char *registry_opt) {
         memset(&m, 0, sizeof(m));
         m.name = sh_strdup("shrimpl-app");
         m.version = sh_strdup("0.1.0");
-        m.license = sh_strdup("MITNC-1.0");
+        m.license = sh_strdup("SFSDL-1.0");
         m.entry = sh_strdup("main.shr");
     }
     ShJson *lock = lockfile_load();
@@ -420,7 +420,7 @@ int sh_cmd_pkg_list(void) {
     printf("Project: %s@%s (%s)\n",
            m.name ? m.name : "unnamed",
            m.version ? m.version : "0.1.0",
-           m.license ? m.license : "MITNC-1.0");
+           m.license ? m.license : "SFSDL-1.0");
     if (m.dep_count == 0) {
         printf("Dependencies: (none)\n");
     } else {
@@ -455,7 +455,7 @@ int sh_cmd_pkg_publish(const char *registry_opt) {
     sh_json_object_set(payload, "description", sh_json_string(m.description ? m.description : "Shrimpl 2.0 package"));
     sh_json_object_set(payload, "author", sh_json_string(m.author ? m.author : "developer"));
     sh_json_object_set(payload, "category", sh_json_string(m.category ? m.category : "Utilities"));
-    sh_json_object_set(payload, "license", sh_json_string(m.license ? m.license : "MITNC-1.0"));
+    sh_json_object_set(payload, "license", sh_json_string(m.license ? m.license : "SFSDL-1.0"));
     sh_json_object_set(payload, "source", sh_json_string_len(src, slen));
     free(src);
     char *body = sh_json_stringify(payload);

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+# SPDX-License-Identifier: LicenseRef-SFSDL-1.0
 # Copyright (c) 2025-2026 Aisen D. Lopez-Ramos & BDT Apex Engineering
 """End-to-end stdio MCP (Model Context Protocol JSON-RPC 2.0) test for `shrimpl mcp <file>`."""
 import json

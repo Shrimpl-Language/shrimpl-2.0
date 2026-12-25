@@ -146,4 +146,4 @@ Guaranteed contract invariants:
 
 ## License
 
-This specification and the Shrimpl 2.0 implementation are licensed under the **MIT + NO CLAUDE License (`MITNC-1.0`, `SPDX-License-Identifier: LicenseRef-MITNC-1.0`)**. See [LICENSE](LICENSE).
+This specification and the Shrimpl 2.0 implementation are licensed under the **Shrimpl Foundation Software Development License, Version 1.0 (`SFSDL-1.0`, `SPDX-License-Identifier: LicenseRef-SFSDL-1.0`)** — free for people, schools, and noncommercial use; paid commercial license required for commercial use. See [LICENSE](LICENSE), [CLA.md](CLA.md), and [shrimpl.dev/license](https://shrimpl-dev.netlify.app/license).

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+# SPDX-License-Identifier: LicenseRef-SFSDL-1.0
 # Copyright (c) 2025-2026 Aisen D. Lopez-Ramos & BDT Apex Engineering
 """End-to-end CLI package manager test (`init`, `install`, SHA-256 check, bare `import`, `list`, `remove`, `publish`)."""
 import hashlib
